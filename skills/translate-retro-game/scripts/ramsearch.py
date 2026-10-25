@@ -1,4 +1,4 @@
-"""Cheat-search style RAM narrowing over dumps (probes/ramdump.lua, L.dump_ram): find HP, money, map id, flags.
+"""Cheat-search style RAM narrowing over dumps (probes/ramdump.lua, L.dump_ram, ps2.py --ram-at): find HP, money, map id, flags.
 
     python ramsearch.py DUMP1 OP DUMP2 [OP DUMP3 ..] [--width 1|2|4] [--base 0x7E0000] [--max 40]
 
@@ -8,8 +8,8 @@ OP compares each address between the dumps on either side of it:
   =N                        the right-hand dump holds N (decimal or 0x..)
 Every OP narrows the candidates left by the previous ones. Example: HP 30, take a hit, HP 27:
   ramsearch.py ram_000600.bin dec ram_000900.bin =27 ram_000900.bin
---base labels addresses (SNES WRAM 0x7E0000, GBA 0x02000000; PS1 0x80000000, NDS 0x02000000). Values are
-little-endian. Then confirm a hit by poking it from Lua and watching the screen change.
+--base labels addresses (SNES WRAM 0x7E0000, GBA 0x02000000; PS1 0x80000000, NDS 0x02000000; PS2 0, the default).
+Values are little-endian. Then confirm a hit by poking it (Lua; PS2: a --pnach line or ps2.Pine) and watching the screen.
 """
 import argparse, sys
 

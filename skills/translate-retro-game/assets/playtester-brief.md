@@ -28,7 +28,9 @@ Each call prints one PNG path. Read that PNG, then decide the next press. Never 
 calls as the command that makes it.
 - Buttons, combined with `+`: GBA a b l r start select up down left right; SNES adds x y; NDS as SNES plus
   `t128,96` (touch); PS1 cross circle square triangle l1 r1 l2 r2 start select + d-pad; PSP as PS1 but triggers are
-  ltrigger rtrigger. Japanese PS1/PSP games usually confirm with circle, not cross. Find the confirm and the
+  ltrigger rtrigger; PS2 as PS1 plus l3 r3 and the left stick lup ldown lleft lright (many PS2 games walk on the
+  stick only: try "lright*45" when the d-pad does nothing). Japanese PS1/PSP/PS2 games usually confirm with circle,
+  not cross. PS2 steps run in real time and take ~6 s each. Find the confirm and the
   menu button on the first screens. NDS shots stack top over bottom at x2 (512x768): a point at image (X, Y) on the
   bottom half is `t<X/2>,<(Y-384)/2>`; touch is a press like any other (`"t128,96"`, `"t40,170*30"` to hold). Find the
   menu button (SNES RPGs often open the field menu with X or Y) and write them in Notes.

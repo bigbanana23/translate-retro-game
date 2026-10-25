@@ -1,11 +1,13 @@
-"""ARM/Thumb (GBA, NDS) and MIPS (PS1) disassembly and cross-references, via capstone (pip install capstone).
+"""ARM/Thumb (GBA, NDS) and MIPS (PS1, PS2) disassembly and cross-references, via capstone (pip install capstone).
 
-    python -X utf8 disasm.py dis  FILE ADDR [COUNT] [--arch thumb|arm|mips] [--base HEX]
+    python -X utf8 disasm.py dis  FILE ADDR [COUNT] [--arch thumb|arm|mips|r5900] [--base HEX]
     python -X utf8 disasm.py xref FILE TARGET       [--arch ...] [--base HEX]
     python -X utf8 disasm.py --selftest
 
 FILE is a code image: a .gba ROM (base 08000000, Thumb by default), a PS-X EXE (base and MIPS from its header),
-or a raw binary with --base = the address of file offset 0 (NDS arm9.bin: 02000000; PS1 overlay: its RAM address).
+a MIPS ELF (PS2 SLPS_123.45 / SLUS_..., IRX: loaded at its segments' addresses, r5900 by default), or a raw binary
+with --base = the address of file offset 0 (NDS arm9.bin: 02000000; PS1 overlay: its RAM address).
+r5900 is capstone's MIPS64 plus the PS2-only words it can't decode: lq/sq (128-bit) and MMI (opcode 0x1C) ops.
 ADDR/TARGET are hex addresses; a value below --base and below the file size is taken as a file offset, so an
 overlay (base 021F0760) can still xref calls into arm9 (0204C718).
 dis annotates ARM/Thumb literal-pool loads with the loaded word.
@@ -26,13 +28,46 @@ except ImportError:
 
 MODES = {"arm": (capstone.CS_ARCH_ARM, capstone.CS_MODE_ARM),
          "thumb": (capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB),
-         "mips": (capstone.CS_ARCH_MIPS, capstone.CS_MODE_MIPS32 + capstone.CS_MODE_LITTLE_ENDIAN)}
+         "mips": (capstone.CS_ARCH_MIPS, capstone.CS_MODE_MIPS32 + capstone.CS_MODE_LITTLE_ENDIAN),
+         "r5900": (capstone.CS_ARCH_MIPS, capstone.CS_MODE_MIPS64 + capstone.CS_MODE_LITTLE_ENDIAN)}
+REGS = ("zero at v0 v1 a0 a1 a2 a3 t0 t1 t2 t3 t4 t5 t6 t7 s0 s1 s2 s3 s4 s5 s6 s7 t8 t9 k0 k1 gp sp fp ra").split()
+
+
+def elf_image(data):
+    """Lay a MIPS ELF's PT_LOAD segments out at their addresses: (flat image, address of its first byte).
+    Bytes between segments and .bss stay zero, so file offsets in the output are offsets into this image."""
+    phoff, = struct.unpack_from("<I", data, 0x1C)
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x2A)
+    segs = []
+    for i in range(phnum):
+        ptype, off, vaddr, _, filesz, memsz = struct.unpack_from("<6I", data, phoff + i * phentsize)
+        if ptype == 1 and memsz:
+            segs.append((vaddr, data[off:off + filesz], memsz))
+    lo = min(v for v, _, _ in segs)
+    img = bytearray(max(v + m for v, _, m in segs) - lo)
+    for v, b, _ in segs:
+        img[v - lo:v - lo + len(b)] = b
+    return bytes(img), lo
+
+
+def r5900_word(w):
+    """Text for the R5900 words capstone's MIPS64 misreads (lq, sq as MSA) or skips (MMI), else None."""
+    op, rs, rt = w >> 26, w >> 21 & 31, w >> 16 & 31
+    if op in (0x1E, 0x1F):
+        imm = w & 0xFFFF
+        return ("lq" if op == 0x1E else "sq"), "$%s, %s($%s)" % (REGS[rt], hex(imm - (imm & 0x8000) * 2), REGS[rs])
+    if op == 0x1C:
+        return "mmi", "0x%02x/0x%02x $%s, $%s, $%s" % (w & 63, w >> 6 & 31, REGS[w >> 11 & 31], REGS[rs], REGS[rt])
+    return None
 
 
 def load(path, base=None, arch=None):
     data = open(path, "rb").read()
     if data[:8] == b"PS-X EXE":
         return data, base if base is not None else struct.unpack_from("<I", data, 0x18)[0] - 0x800, arch or "mips"
+    if data[:4] == b"\x7fELF" and struct.unpack_from("<H", data, 0x12)[0] == 8:  # EM_MIPS
+        img, lo = elf_image(data)
+        return img, lo if base is None else base, arch or "r5900"
     if path.lower().endswith(".gba"):
         return data, 0x08000000 if base is None else base, arch or "thumb"
     return data, base or 0, arch or "arm"
@@ -48,6 +83,13 @@ def dis(data, base, arch, addr, count):
     off = as_addr(addr, base, data) - base
     width = 2 if arch == "thumb" else 4
     out = []
+    if arch == "r5900":  # word by word: capstone stops or misreads at lq/sq/MMI
+        for o in range(off, min(off + count * 4, len(data) - 3), 4):
+            w = struct.unpack_from("<I", data, o)[0]
+            ins = r5900_word(w) or next(((i.mnemonic, i.op_str) for i in md.disasm(data[o:o + 4], base + o)),
+                                        (".word", "0x%08x" % w))
+            out.append("%08X %06X  %-8s %s" % (base + o, o, *ins))
+        return out
     for ins in md.disasm(data[off:off + count * width * 2], base + off):
         note = ""
         m = re.search(r"\[pc(?:, #(-?0x[0-9a-f]+|-?\d+))?\]", ins.op_str)
@@ -87,7 +129,8 @@ def xref_arm(data, base, target):
     return hits
 
 
-LOADSTORE = (0x09, 0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B)  # addiu, lb lh lw lbu lhu, sb sh sw
+# addiu, lb lh lw lbu lhu, sb sh sw; R5900 (none exist on PS1): daddiu, lq sq, lwu, ld sd, lwc1 swc1
+LOADSTORE = (0x09, 0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B, 0x19, 0x1E, 0x1F, 0x27, 0x37, 0x3F, 0x31, 0x39)
 
 
 def xref_mips(data, base, target):
@@ -131,6 +174,20 @@ def selftest():
     blw = struct.pack("<I", 0xEB000000 | ((arm9_fn - ov - 8) >> 2 & 0xFFFFFF)) + bytes(8)
     assert xref_arm(blw, ov, as_addr(arm9_fn, ov, blw)) == [("bl", 0)]
     assert as_addr(0x4, ov, blw) == ov + 0x4
+    # PS2 ELF, one PT_LOAD at 0x00100000: lui a0,0x10 ; ld v0,0x40(a0) ; lq t0,-0x10(sp) ; paddw (MMI) ; jr ra
+    code = struct.pack("<5I", 0x3C040010, 0xDC820040, 0x7BA8FFF0, 0x7085100C | 0 << 6, 0x03E00008)
+    ph = struct.pack("<8I", 1, 0x80, 0x00100000, 0x00100000, len(code), len(code) + 0x40, 5, 0x10)
+    elf = (b"\x7fELF\x01\x01\x01" + bytes(9) + struct.pack("<HHIIIIIHHHHHH", 2, 8, 1, 0x00100000, 0x34, 0, 0, 0x34, 0x20, 1,
+                                                          0, 0, 0) + ph).ljust(0x80, b"\0") + code
+    import os, tempfile
+    with tempfile.TemporaryDirectory() as t:
+        open(os.path.join(t, "SLPS_000.00"), "wb").write(elf)
+        img, b, arch = load(os.path.join(t, "SLPS_000.00"))
+    assert (b, arch, len(img)) == (0x00100000, "r5900", len(code) + 0x40), (hex(b), arch, len(img))
+    lines = dis(img, b, arch, b, 5)
+    assert "ld" in lines[1] and "0x40($a0)" in lines[1] and "lq" in lines[2] and "-0x10($sp)" in lines[2], lines
+    assert "mmi" in lines[3] and "jr" in lines[4], lines
+    assert ("lui pair (lo at 000004)", 0) in xref_mips(img, b, 0x00100040)  # ld through a lui pair
     print("selftest ok")
 
 
@@ -151,7 +208,7 @@ def main():
         print("\n".join(dis(data, base, arch, a.addr, a.count)))
         return
     target = as_addr(a.addr, base, data)
-    hits = xref_mips(data, base, target) if arch == "mips" else xref_arm(data, base, target)
+    hits = xref_mips(data, base, target) if arch in ("mips", "r5900") else xref_arm(data, base, target)
     for kind, off in hits:
         print("%-28s file %06X  addr %08X" % (kind, off, base + off))
     print(f"{len(hits)} references to {target:08X}")

@@ -1,9 +1,10 @@
 """Download an emulator release that matches this machine's OS and CPU into the repo's own tools/<name>/.
 
-    python fetch_emu.py mesen|desmume|pcsx|ppsspp|ppsspp-headless|gba-bios|psx-bios [--dest tools] [--force] [--dry-run] [--os windows|linux|macos] [--arch x64|arm64]
+    python fetch_emu.py mesen|desmume|pcsx|ppsspp|ppsspp-headless|pcsx2|gba-bios|psx-bios|ps2-bios [--dest tools] [--force] [--dry-run] [--os windows|linux|macos] [--arch x64|arm64]
 
-gba-bios / psx-bios fetch a console BIOS (github.com/Abdess/retrobios) to tools/mesen/Firmware/gba_bios.bin
-and tools/bios/scph5500.bin (Japanese PS1), checked against the known SHA-1 of the dump.
+gba-bios / psx-bios / ps2-bios fetch a console BIOS (github.com/Abdess/retrobios) to tools/mesen/Firmware/gba_bios.bin,
+tools/bios/scph5500.bin (Japanese PS1) and tools/bios/ps2/scph50000_v170j.bin (Japanese PS2; its own folder, so the
+PS1 lookup of tools/bios/scph*.bin never picks it up), checked against the known SHA-1 of the dump.
 Stdlib only. Asset names come from each project's release page (GitHub API; set GITHUB_TOKEN if rate-limited).
 Windows on ARM falls back to the x64 build (Windows emulates it) except where an ARM64 build exists.
 Exit 1 when no build exists for the OS/CPU or the archive can't be unpacked here, with the page to download from by hand.
@@ -31,6 +32,12 @@ TARGETS = {
     # what psp.py drives (no window, states by path, stepping by emulated time); one install per machine, see psp.SHARED
     "ppsspp-headless": ("minhnhattonthat/ppsspp", {("windows", "x64"): r"-win64\.zip$", ("windows", "arm64"): r"-win64\.zip$"},
                         "github.com/minhnhattonthat/ppsspp/releases (the QA fork is Windows x64 only; elsewhere build `agent-qa`, see QA-FORK.md)"),
+    # stock PCSX2: ps2.py drives it through PINE and posted key messages (Windows only)
+    "pcsx2": ("PCSX2/pcsx2", {
+        ("windows", "x64"): r"-windows-x64-Qt\.7z$", ("windows", "arm64"): r"-windows-x64-Qt\.7z$",
+        ("linux", "x64"): r"-linux-appimage-x64-Qt\.AppImage$", ("macos", "x64"): r"-macos-Qt\.tar\.xz$",
+        ("macos", "arm64"): r"-macos-Qt\.tar\.xz$"},
+     "github.com/PCSX2/pcsx2/releases"),
 }
 
 
@@ -38,7 +45,9 @@ RETROBIOS = "https://raw.githubusercontent.com/Abdess/retrobios/main/bios/"
 # name -> (path in retrobios, destination under --dest, sha1)
 BIOS = {"gba-bios": ("Nintendo/Game%20Boy%20Advance/gba_bios.bin", "mesen/Firmware/gba_bios.bin",
                      "300c20df6731a33952ded8c436f7f186d25d3492"),
-        "psx-bios": ("Sony/PlayStation/scph5500.bin", "bios/scph5500.bin", "b05def971d8ec59f346f2d9ac21fb742e3eb6917")}
+        "psx-bios": ("Sony/PlayStation/scph5500.bin", "bios/scph5500.bin", "b05def971d8ec59f346f2d9ac21fb742e3eb6917"),
+        "ps2-bios": ("Sony/PlayStation%202/ps2-0170j-20030206.bin", "bios/ps2/scph50000_v170j.bin",
+                     "d812ac65c357d392396ca9edee812dc41bed8bde")}
 
 
 def fetch_bios(name, dest_root, force):
@@ -92,10 +101,17 @@ def unpack(archive, name, dest):
     if low.endswith(".zip"):
         zipfile.ZipFile(archive).extractall(dest)
     elif low.endswith(".7z"):  # no stdlib reader: 7-Zip, or bsdtar (Windows 10+ tar.exe, macOS tar) which reads 7z
-        for cmd in (["7z", "x", "-y", "-o" + dest, archive], ["7za", "x", "-y", "-o" + dest, archive], ["tar", "-xf", archive, "-C", dest]):
-            if shutil.which(cmd[0]) and subprocess.run(cmd, capture_output=True).returncode == 0:
+        # 7-Zip's installer doesn't add itself to PATH, and Git Bash puts GNU tar (no 7z) before System32\tar.exe
+        win = os.environ.get("SystemRoot", r"C:\Windows")
+        sevens = ["7z", "7za"] + [os.path.join(os.environ.get(v, ""), "7-Zip", "7z.exe") for v in ("ProgramFiles", "ProgramW6432")]
+        for exe in sevens + [os.path.join(win, "System32", "tar.exe"), "tar"]:
+            cmd = ["-xf", archive, "-C", dest] if "tar" in os.path.basename(exe) else ["x", "-y", "-o" + dest, archive]
+            if (shutil.which(exe) or os.path.isfile(exe)) and subprocess.run([exe, *cmd], capture_output=True).returncode == 0:
                 return
         sys.exit(f"can't unpack {name}: install 7-Zip (7z on PATH) and rerun")
+    elif low.endswith(".tar.xz"):
+        import tarfile
+        tarfile.open(archive).extractall(dest)
     elif low.endswith(".appimage"):
         shutil.copy(archive, os.path.join(dest, name))
         os.chmod(os.path.join(dest, name), 0o755)

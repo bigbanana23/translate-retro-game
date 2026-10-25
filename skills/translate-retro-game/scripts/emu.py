@@ -13,6 +13,9 @@ System from the ROM extension:
                         desmume.ini edited then restored, slot states, --debugger needed for exec hooks
   .iso/.cso with /PSP_GAME -> PPSSPPHeadless via psp.py (no window, WebSocket debugger; --state-in/--state-out are
                         PPSSPP .ppst states; --sav is a save folder, each run a fresh memstick unless --memstick DIR)
+  .iso/.cue/.bin with BOOT2 in SYSTEM.CNF -> stock PCSX2 via ps2.py (Windows; window off-screen, keys posted to it, PINE for
+                        RAM and states; frames are wall-clock at 60/s, not exact; --state-in/--state-out are .p2s;
+                        --sav is a .ps2 memory card; --pnach cheat files instead of --script; --bios or tools/bios/ps2/)
   .cue/.bin/.iso/.chd -> PCSX-Redux (-no-ui; SPU muted, 8x speed; --bios, env PSX_BIOS or tools/bios/scph*.bin (fetch_emu.py psx-bios), else OpenBIOS)
 Route: one step per line, "FRAMES BUTTONS" with BUTTONS "-" (none) or "a+start+up"; "#" starts a comment.
 NDS adds "t128,96" (touch the bottom screen at x,y). PS1 buttons: cross circle square triangle l1 r1 l2 r2 ...
@@ -26,7 +29,7 @@ L.dump_ppu(prefix), L.dump_ram(path), plus the emulator's own API. Ready-made pr
 
 Exit codes: 0 ok, 2 Lua error (message printed), 3 smoke failed, 124 timeout, other = emulator failure.
 Emulator lookup: --emu, then tools/**/<exe> in the current repo (each project keeps its own downloaded copy), then env
-MESEN / DESMUME / PCSX_REDUX / PPSSPP_HEADLESS.
+MESEN / DESMUME / PCSX_REDUX / PPSSPP_HEADLESS / PCSX2.
 """
 import argparse, configparser, glob, json, os, shutil, struct, subprocess, sys, tempfile, time
 
@@ -200,6 +203,47 @@ def run_psp(a):
     return code
 
 
+def is_ps2(path):
+    """A PS2 disc image: its SYSTEM.CNF names the boot ELF with BOOT2 (a PS1 disc's says BOOT)."""
+    import iso9660
+    try:
+        with iso9660.open_image(path) as f:  # .iso, or a raw .bin/.cue (PS2 CD-ROM games)
+            cnf = [(lba, ln) for p, lba, ln, _ in iso9660.listing(f) if p.upper() == "/SYSTEM.CNF"]
+            if cnf:
+                f.seek(cnf[0][0] * 2048)
+                return b"BOOT2" in f.read(cnf[0][1])
+    except (struct.error, IndexError, ValueError, OSError):  # not a 2048-byte ISO9660 image
+        pass
+    return False
+
+
+def run_ps2(a):
+    import ps2
+    if a.script or a.var or a.debugger or a.state_every:
+        sys.exit("PS2 (PCSX2) has no Lua: --script/--var/--debugger/--state-every don't apply. Warps and cheats: "
+                 "--pnach FILE, or a Python script using ps2.Pine (references/emulator-qa.md §PCSX2)")
+    argv = [a.rom, "--out", a.out, "--timeout", str(a.timeout)]
+    for flag, val in (("--route", a.route), ("--route-str", a.route_str), ("--frames", a.frames), ("--shots", a.shots),
+                      ("--shot-every", a.shot_every or None), ("--state", a.state_in), ("--save-state", a.state_out),
+                      ("--emu", a.emu), ("--sav", a.sav), ("--bios", a.bios), ("--mash", a.mash or None),
+                      ("--mash-key", a.mash_key)):
+        if val:
+            argv += [flag, str(val)]
+    for p in a.pnach or []:
+        argv += ["--pnach", p]
+    argv += ["--smoke"] if a.smoke else []
+    argv += ["--show"] if a.show else []
+    try:
+        ps2.main(argv)
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 2
+    else:
+        code = 0
+    if a.sheet and code in (0, 3) and glob.glob(os.path.join(a.out, "f[0-9]*.png")):
+        sheetmod.make(a.out, changed=0.02)
+    return code
+
+
 def run(a):
     if a.state_in and os.path.exists(a.state_in):
         built = max(os.path.getmtime(f) for f in glob.glob(glob.escape(os.path.splitext(a.rom)[0]) + ".*") + [a.rom])
@@ -209,6 +253,10 @@ def run(a):
     ext = os.path.splitext(a.rom)[1].lower()
     if ext in (".iso", ".cso") and is_psp(a.rom):
         return run_psp(a)
+    if ext in (".iso", ".cue", ".bin") and is_ps2(a.rom):
+        return run_ps2(a)
+    if a.pnach:
+        sys.exit("--pnach is for PS2 discs (PCSX2)")
     system = SYSTEMS.get(ext)
     if not system:
         sys.exit(f"unsupported ROM type {ext}")
@@ -388,7 +436,7 @@ if __name__ == "__main__":
     ap.add_argument("--state-every", type=int, default=0, help="save DIR/s<frame>.<ext> every N frames (not NDS)")
     ap.add_argument("--sav", "--memcard", help="battery save, PS1 memory card or PSP save folder; a fresh copy is used each run")
     ap.add_argument("--mash", type=int, default=0, help="press --mash-key for 6 frames every N frames once the route ends")
-    ap.add_argument("--mash-key", help="default a (cross on PS1)")
+    ap.add_argument("--mash-key", help="default a (cross on PS1, circle on PS2)")
     ap.add_argument("--script", action="append", help="Lua appended after the driver (repeatable)")
     ap.add_argument("--var", action="append", help="NAME=LUA global set before the scripts (repeatable)")
     ap.add_argument("--emu")
@@ -400,4 +448,5 @@ if __name__ == "__main__":
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--show", action="store_true", help="Windows: leave the emulator window visible (else it starts minimized; PS1 has no window either way)")
     ap.add_argument("--memstick", help="PSP: keep the memstick in DIR across runs (default: a fresh one per run)")
+    ap.add_argument("--pnach", action="append", help="PS2: cheat file applied for this run (repeatable)")
     sys.exit(run(ap.parse_args()))

@@ -1,8 +1,45 @@
-"""ISO9660 (PSP UMD) list / extract / replace files in place.
+"""ISO9660 (PSP UMD, PS2 DVD) list / extract / replace files in place.
 usage: iso9660.py list ISO | iso9660.py x ISO OUTDIR | iso9660.py put ISO OUT /PSP_GAME/USRDIR/x.cpk=localfile [...]
 Library: listing(f) -> [(path, lba, size, rec_pos)];  patch(iso_in, iso_out, {path: bytes})
+         open_image(path): a read-only file object with 2048-byte sectors for an .iso, a raw 2352-byte .bin (PS1/PS2 CD)
+         or a .cue (its first FILE), for listing() and reads; list and x take those too. put needs a 2048-byte .iso.
 A replacement that fits the old sector count stays in place; a larger one is appended at the end of the image."""
-import struct, sys, os, shutil
+import io, re, struct, sys, os, shutil
+
+SYNC = b'\x00' + b'\xff' * 10 + b'\x00'
+
+class RawImage(io.RawIOBase):
+    """2048-byte user data of a raw 2352-byte image: Mode 1 data at +16, Mode 2 Form 1 at +24 (byte 15 says which)."""
+    def __init__(self, path):
+        self.f = open(path, 'rb'); self.pos = 0
+        self.f.seek(16 * 2352); s = self.f.read(16)
+        self.skip = 24 if s[15] == 2 else 16
+    def readable(self): return True
+    def seekable(self): return True
+    def seek(self, pos, whence=0):
+        self.pos = pos if whence == 0 else self.pos + pos; return self.pos
+    def tell(self): return self.pos
+    def read(self, n=-1):
+        out = bytearray()
+        while n:
+            sec, off = divmod(self.pos, 2048)
+            self.f.seek(sec * 2352 + self.skip + off); b = self.f.read(min(2048 - off, n) if n > 0 else 2048 - off)
+            if not b: break
+            out += b; self.pos += len(b); n -= len(b) if n > 0 else 0
+        return bytes(out)
+    def close(self): self.f.close(); super().close()
+
+def cue_bin(path):
+    """The image a .cue's first FILE line names (any other path is returned as is)."""
+    if not path.lower().endswith('.cue'): return path
+    m = re.search(r'FILE\s+"([^"]+)"', open(path, encoding='latin1').read())
+    return os.path.join(os.path.dirname(path), m[1])
+
+def open_image(path):
+    path = cue_bin(path)
+    with open(path, 'rb') as f:
+        f.seek(16 * 2352); raw = os.path.getsize(path) % 2352 == 0 and f.read(12) == SYNC
+    return RawImage(path) if raw else open(path, 'rb')
 
 def read_dir(f, lba, size, path, out):
     f.seek(lba * 2048); data = f.read(size); i = 0
@@ -43,10 +80,10 @@ def patch(iso_in, iso_out, repl):
 if __name__ == '__main__':
     cmd, iso = sys.argv[1], sys.argv[2]
     if cmd == 'list':
-        with open(iso, 'rb') as f:
+        with open_image(iso) as f:
             for p, lba, ln, _ in listing(f): print(f'{lba:8d} {ln:11d} {p}')
     elif cmd == 'x':
-        with open(iso, 'rb') as f:
+        with open_image(iso) as f:
             for p, lba, ln, _ in listing(f):
                 d = sys.argv[3] + p; os.makedirs(os.path.dirname(d), exist_ok=True); f.seek(lba * 2048); open(d, 'wb').write(f.read(ln))
     elif cmd == 'put':

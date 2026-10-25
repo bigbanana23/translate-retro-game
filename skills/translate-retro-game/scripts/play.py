@@ -8,7 +8,8 @@
     python play.py SESSION --route [N]                            the presses of steps 0..N as one emu.py --route-str
 
 A press is BUTTONS[*FRAMES]: "a", "a+up", "-" for none, held FRAMES frames. Buttons: SNES/GBA a b (x y) l r start
-select up down left right; NDS adds lid, t<x>,<y>; PS1 cross circle square triangle l1 r1 l2 r2 ...;
+select up down left right; NDS adds lid, t<x>,<y>; PS1 cross circle square triangle l1 r1 l2 r2 ...; PS2 as PS1
+plus l3 r3 and the left stick lup ldown lleft lright;
 (default 6), then --gap idle frames before the next press; --wait idle frames after the last one.
 Prints the new step's screenshot (screens up to 480 px wide upscaled x2): read it, decide, call again.
 PS1: --bios (else emu.py's env PSX_BIOS / tools/bios lookup) is kept in SESSION/bios.txt for every later call;
@@ -17,6 +18,8 @@ part of a savestate).
 --script/--var (new session only) are kept in SESSION/script.txt and passed to emu.py on every step: a cheat
 (pinned HP, no encounters) that lasts the whole session.
 PSP: SESSION/memstick is the session's own memstick: empty (a new console) unless --sav seeds it on the new session.
+PS2: like PS1 with SESSION/card.ps2 (PCSX2 states don't hold the card either); --pnach F (new session only) is the
+cheat instead of --script. Each step restarts PCSX2 from the last .p2s (~4 s), and step timing is wall-clock.
 SESSION holds rom.txt, NNNN.<state>, NNNN.png and log.tsv (step, presses), so a report can cite steps.
 --every N also shoots every N frames during the step and prints contact sheets of 12 frames each first
 (typed text, fades), each path followed by its frame numbers; no frame is dropped.
@@ -35,7 +38,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import emu, sheet  # noqa: E402
 
-STATE_EXT = {"snes": "mss", "gba": "mss", "nds": "dst", "psx": "sstate", "psp": "ppst"}
+STATE_EXT = {"snes": "mss", "gba": "mss", "nds": "dst", "psx": "sstate", "psp": "ppst", "ps2": "p2s"}
+CARD = {"sstate": ("card.mcd", "memcard1.mcd"), "p2s": ("card.ps2", "memcard1.ps2")}  # (in SESSION, written by a run)
+
+
+def system(rom):
+    ext = os.path.splitext(rom)[1].lower()
+    if ext == ".cso" or (ext == ".iso" and emu.is_psp(rom)):
+        return "psp"
+    if ext in (".iso", ".cue", ".bin") and emu.is_ps2(rom):
+        return "ps2"
+    return emu.SYSTEMS[ext]
 
 
 def route(presses, gap, wait):
@@ -92,6 +105,7 @@ def main():
     ap.add_argument("--bios", help="new session only: PS1 BIOS image, reused by every later call")
     ap.add_argument("--script", action="append", help="new session only: Lua cheat/probe run on every step (repeatable)")
     ap.add_argument("--var", action="append", help="new session only: NAME=LUA global for --script (repeatable)")
+    ap.add_argument("--pnach", action="append", help="new session only, PS2: cheat file run on every step (repeatable)")
     ap.add_argument("--gap", type=int, default=20)
     ap.add_argument("--wait", type=int)
     ap.add_argument("--every", type=int, default=0)
@@ -112,11 +126,11 @@ def main():
             open(os.path.join(sess, "bios.txt"), "w").write(os.path.abspath(a.bios))
         extra = [x for s in a.script or [] for x in ("--script", os.path.abspath(s))]
         extra += [x for v in a.var or [] for x in ("--var", v)]
+        extra += [x for p in a.pnach or [] for x in ("--pnach", os.path.abspath(p))]
         if extra:  # one arg per line: every later step runs with the same scripts
             open(os.path.join(sess, "script.txt"), "w").write("\n".join(extra))
     rom = open(os.path.join(sess, "rom.txt")).read().strip()
-    ext = os.path.splitext(rom)[1].lower()
-    ext = STATE_EXT["psp" if ext == ".cso" or (ext == ".iso" and emu.is_psp(rom)) else emu.SYSTEMS[ext]]
+    ext = STATE_EXT[system(rom)]
     n = last_step(sess)
 
     if a.export:
@@ -154,10 +168,11 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     cmd = [sys.executable, "-X", "utf8", os.path.join(HERE, "emu.py"), rom, "--out", out, "--route-str", r,
            "--state-out", os.path.join(sess, f"{new:04d}.{ext}")]
-    card = os.path.join(sess, "card.mcd")
-    if new == 0 and a.sav and ext == "sstate":
+    card_name, card_out = CARD.get(ext, ("card.mcd", "memcard1.mcd"))
+    card = os.path.join(sess, card_name)
+    if new == 0 and a.sav and ext in CARD:
         shutil.copy(a.sav, card)
-    if ext == "sstate" and os.path.exists(card):  # PS1: states don't hold the memory card; boot every step with it
+    if ext in CARD and os.path.exists(card):  # PS1/PS2: states don't hold the memory card; boot every step with it
         cmd += ["--sav", card]
     elif new == 0 and a.sav:
         cmd += ["--sav", a.sav]
@@ -176,12 +191,12 @@ def main():
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode:
         sys.exit(res.stdout + res.stderr + f"\nemu.py exit {res.returncode}; session unchanged")
-    if os.path.exists(os.path.join(out, "memcard1.mcd")):  # the step's in-game saves carry on to the next step
-        shutil.copy(os.path.join(out, "memcard1.mcd"), card)
+    if os.path.exists(os.path.join(out, card_out)):  # the step's in-game saves carry on to the next step
+        shutil.copy(os.path.join(out, card_out), card)
 
     img = sheet.read_png(os.path.join(out, "final.png"))
     png = os.path.join(sess, f"{new:04d}.png")
-    zoom = 2 if img[0] <= 480 else 1  # up to PSP width
+    zoom = 2 if img[0] <= 480 else 1  # up to PSP width; PS2 shots (~600x448) stay x1
     sheet.sheet([sheet.zoom(img, zoom)], 1, png)
     with open(os.path.join(sess, "log.tsv"), "a", encoding="utf-8") as f:
         f.write(f"{new:04d}\t{' '.join(a.presses) or 'wait'}\t{r}\n")
