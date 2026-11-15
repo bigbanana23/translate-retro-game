@@ -19,8 +19,16 @@ cross circle square triangle start select up down left right l1 r1 l2 r2 l3 r3, 
 lright. FRAMES count at 60 per second of WALL-CLOCK time from the moment the VM runs (PCSX2 at its normal speed):
 timing is not frame-exact and varies by a few frames between runs, so hold presses 6+ frames and wait on screens, not
 on exact frame counts. Shots are PCSX2's own screenshot (the GS output at internal resolution, no OSD).
+--speed N runs PCSX2 at N x its normal speed (ini [Framerate] NominalScalar; the host caps it: ~3x on a field
+scene with a mid-range CPU, and the rate varies by scene). It needs --clock ADDR, a u32 in EE RAM the game adds 1 to
+every frame (find one with two RAM reads a second apart at normal speed, words up by ~60; check it on the title, a
+field and a cutscene): FRAMES then count the game's frames. While the counter stalls for half a second, jumps or goes
+back (boot, a reload), frames count by the wall clock at 60 per second again.
+--ini "Section:Key=Value" (repeatable) sets any other PCSX2.ini key for this run.
 --state boots straight into a PCSX2 .p2s state (-statefile); --save-state saves one at the end of the route (PINE).
---sav CARD.ps2 copies a memory card image into slot 1 (each run otherwise gets a new, empty card).
+--sav CARD.ps2 copies a memory card image into slot 1 (each run otherwise gets a new, unformatted card in each slot);
+--sav none leaves both slots empty (no card inserted: the game's memory-card warnings). --sav A,B sets slot 1 and
+slot 2 apiece: a .ps2 image, "none" (empty slot) or "new" (a new unformatted card).
 --pnach F (repeatable) installs a cheat file for this run (EnableCheats on): unlabelled lines (no [group] header)
 apply every frame, the way warps and god mode want. The file is named <ELF CRC>.pnach from the disc's boot ELF.
 BIOS: --bios FILE, else env PS2_BIOS, else tools/bios/ps2/*.bin (fetch_emu.py ps2-bios). PCSX2 can't boot without one.
@@ -82,7 +90,37 @@ def elf_crc(elf):
     return crc
 
 
-def write_ini(root, port, bios):
+def ini_set(ini, extra):
+    """Merge {section: {key: value}} into ini text: an existing key in that section is replaced, a new one goes at the
+    top of its section, a new section at the end."""
+    lines = ini.splitlines()
+    for sec, kv in (extra or {}).items():
+        for k, v in kv.items():
+            try:
+                at = lines.index(f"[{sec}]")
+            except ValueError:
+                lines += [f"[{sec}]"]
+                at = len(lines) - 1
+            end = next((i for i in range(at + 1, len(lines)) if lines[i].startswith("[")), len(lines))
+            hit = next((i for i in range(at + 1, end) if lines[i].split("=")[0].strip() == k), None)
+            if hit is None:
+                lines.insert(at + 1, f"{k} = {v}")
+            else:
+                lines[hit] = f"{k} = {v}"
+    return "\n".join(lines) + "\n"
+
+
+def ini_args(items, base=None):
+    """["Section:Key=Value", ...] on top of BASE ({section: {key: value}}) -> {section: {key: value}}."""
+    out = {s: dict(kv) for s, kv in (base or {}).items()}
+    for it in items:
+        sec, kv = it.split(":", 1)
+        k, v = kv.split("=", 1)
+        out.setdefault(sec.strip(), {})[k.strip()] = v.strip()
+    return out
+
+
+def write_ini(root, port, bios, no_card=(), speed=1.0, extra=None):
     pad = "".join(f"{name} = Keyboard/{key}\n" for name, key, _ in BUTTONS.values())
     ini = f"""[UI]
 SettingsVersion = 1
@@ -105,8 +143,9 @@ EnableDiscordPresence = false
 OsdShowMessages = false
 OsdMessagesPos = 0
 OsdPerformancePos = 0
-ScreenshotSize = 1
+ScreenshotSize = {os.environ.get('PS2_SHOT_SIZE', '1')}
 ScreenshotFormat = 0
+ScreenshotQuality = 10
 [SPU2/Output]
 OutputModule = nullout
 [AutoUpdater]
@@ -122,6 +161,11 @@ Type = None
 [Hotkeys]
 Screenshot = Keyboard/{SHOT_KEY[0]}
 """
+    if no_card:  # slot numbers left empty
+        ini += "[MemoryCards]\n" + "".join(f"Slot{n}_Enable = false\n" for n in no_card)
+    if speed != 1:
+        ini += f"[Framerate]\nNominalScalar = {float(speed)}\n"
+    ini = ini_set(ini, extra)
     os.makedirs(os.path.join(root, "inis"), exist_ok=True)
     with open(os.path.join(root, "inis", "PCSX2.ini"), "w", encoding="utf-8") as f:
         f.write(ini)
@@ -252,17 +296,25 @@ def free_port():
 
 class Run:
     """One PCSX2 process on its own data folder; frame 0 is the moment PINE first reports the VM running."""
-    def __init__(self, emu, iso, out, bios, state=None, card=None, pnach=(), show=False, timeout=120):
+    def __init__(self, emu, iso, out, bios, state=None, card=None, pnach=(), show=False, timeout=120,
+                 speed=1.0, clock=None, ini=None):
+        """ini: {section: {key: value}} merged into this run's PCSX2.ini."""
+        if speed != 1 and clock is None:
+            raise ValueError("speed != 1 needs clock (a RAM frame counter): frames would count by the wall clock")
         self.out = os.path.abspath(out)
+        self.speed, self.clock = speed, clock
         self.root = os.path.join(self.out, "pcsx2", "PCSX2")  # -datapath D puts everything in D/PCSX2
         shutil.rmtree(os.path.join(self.out, "pcsx2"), ignore_errors=True)
         self.port = free_port()
-        write_ini(self.root, self.port, bios)
+        cards = ["none", "none"] if card == "none" else (card.split(",") + ["new"])[:2] if card else ["new", "new"]
+        write_ini(self.root, self.port, bios, no_card=[n for n, c in enumerate(cards, 1) if c == "none"], speed=speed,
+                  extra=ini)
         self.snaps = os.path.join(self.root, "snaps")
         os.makedirs(self.snaps, exist_ok=True)
-        if card:
-            os.makedirs(os.path.join(self.root, "memcards"), exist_ok=True)
-            shutil.copy(card, os.path.join(self.root, "memcards", "Mcd001.ps2"))
+        for n, c in enumerate(cards, 1):
+            if c not in ("none", "new"):
+                os.makedirs(os.path.join(self.root, "memcards"), exist_ok=True)
+                shutil.copy(c, os.path.join(self.root, "memcards", f"Mcd00{n}.ps2"))
         if pnach:
             _, elf = boot_elf(iso)
             os.makedirs(os.path.join(self.root, "cheats"), exist_ok=True)
@@ -286,6 +338,8 @@ class Run:
             self.close()
             raise
         self.t0 = time.perf_counter()
+        if clock is not None:  # game-frame clock: frames so far, last counter value and when it was read
+            self.c_f, self.c_v, self.c_t = 0.0, self.pine.u32(clock), self.t0
 
     def boot(self, timeout):
         t0 = time.time()
@@ -319,14 +373,25 @@ class Run:
         return self.hwnd
 
     def frame(self):
-        return int((time.perf_counter() - self.t0) * FPS)
+        if self.clock is None:
+            return int((time.perf_counter() - self.t0) * FPS)
+        now, v = time.perf_counter(), self.pine.u32(self.clock)
+        d, w = (v - self.c_v) & 0xFFFFFFFF, (now - self.c_t) * FPS
+        if 0 < d <= 16 * w + 8:  # the counter ran (up to 16x the wall clock)
+            self.c_f += d
+        elif d == 0 and w < 30:  # no new frame yet
+            return int(self.c_f)
+        else:  # stalled half a second, jumped or went back (boot, a reload): the wall clock covers this stretch
+            self.c_f += w
+        self.c_v, self.c_t = v, now
+        return int(self.c_f)
 
     def run_to(self, f):
         while True:
-            left = self.t0 + f / FPS - time.perf_counter()
+            left = (f - self.frame()) / (FPS * max(self.speed, 1))
             if left <= 0:
                 return
-            time.sleep(min(left, 0.25))
+            time.sleep(min(max(left * 0.8, 0.002), 0.25))
             if self.p.poll() is not None:
                 raise RuntimeError(f"PCSX2 exited with {self.p.returncode} at frame {self.frame()}")
 
@@ -423,7 +488,8 @@ def main(argv=None):
     ap.add_argument("--shots", default="")
     ap.add_argument("--shot-every", type=int, default=0)
     ap.add_argument("--smoke", action="store_true")
-    ap.add_argument("--sav", help="memory card image (.ps2, 8 MB) copied into slot 1")
+    ap.add_argument("--sav", help="memory card image (.ps2, 8 MB) copied into slot 1; 'none': both slots empty; "
+                                     "'A,B': slot 1 and slot 2, each a .ps2, 'none' or 'new'")
     ap.add_argument("--state", help="boot into this PCSX2 .p2s state")
     ap.add_argument("--save-state", help="write a .p2s state here at the end of the route")
     ap.add_argument("--pnach", action="append", default=[], help="cheat file for this run (repeatable)")
@@ -434,9 +500,15 @@ def main(argv=None):
     ap.add_argument("--emu")
     ap.add_argument("--show", action="store_true", help="leave the game window on screen")
     ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--speed", type=float, default=1.0, help="PCSX2 speed multiplier (needs --clock)")
+    ap.add_argument("--ini", action="append", default=[], help='"Section:Key=Value" for PCSX2.ini (repeatable)')
+    ap.add_argument("--clock", type=lambda s: int(s, 0), help="EE RAM address of a u32 game frame counter: FRAMES "
+                                                                 "count game frames instead of wall-clock time")
     a = ap.parse_args(argv)
     if os.name != "nt":
         sys.exit("ps2.py posts window messages: Windows only")
+    if a.speed != 1 and a.clock is None:
+        sys.exit("--speed needs --clock (a RAM frame counter)")
     steps = parse_route(open(a.route).read() if a.route else a.route_str or "")
     if a.mash:
         if not a.frames:
@@ -456,7 +528,8 @@ def main(argv=None):
             os.remove(old)
     run, code, t_start, late = None, 0, time.time(), 0
     try:
-        run = Run(find_emu(a.emu), a.iso, a.out, find_bios(a.bios), a.state, a.sav, a.pnach, a.show)
+        run = Run(find_emu(a.emu), a.iso, a.out, find_bios(a.bios), a.state, a.sav, a.pnach, a.show,
+                  speed=a.speed, clock=a.clock, ini=ini_args(a.ini))
         print(f"emulator pid {run.p.pid}  {run.pine.serial()}  boot {time.time() - t_start:.1f}s", flush=True)
         for f, stop, keys in plan(steps, frames, shots | dumps):
             run.run_to(f)

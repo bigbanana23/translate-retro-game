@@ -25,8 +25,26 @@ import argparse, glob, os, re, struct, zlib
 MAX_SIDE = 2000  # image readers downscale anything larger, which makes small text unreadable
 
 
+try:  # optional: decodes ~50x faster (a 640x448 shot: 0.4 s in pure Python); the stdlib decoder is the fallback
+    from PIL import Image as _PIL
+except ImportError:
+    _PIL = None
+
+
 def read_png(path):
     """(w, h, bpp, rows) with bpp 3 (RGB) or 4 (RGBA); grey, grey+alpha and palette PNGs come back as RGB(A)."""
+    if _PIL is not None:
+        with _PIL.open(path) as im:
+            if im.format == "PNG" and not im.info.get("interlace") and im.mode in ("RGB", "RGBA", "L", "LA", "P", "1"):
+                alpha = im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)
+                im = im.convert("RGBA" if alpha else "RGB")
+                bpp, w, h = 4 if alpha else 3, im.width, im.height
+                data = im.tobytes()
+                return w, h, bpp, [data[y * w * bpp:(y + 1) * w * bpp] for y in range(h)]
+    return _read_png(path)
+
+
+def _read_png(path):
     d = open(path, "rb").read()
     pos, idat, w, h, ct, depth, plte, trns = 8, b"", 0, 0, 0, 8, b"", b""
     while pos < len(d):
