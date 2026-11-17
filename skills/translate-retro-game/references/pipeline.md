@@ -82,6 +82,7 @@ Unpack → repack with no edits → compare bytes. Make this the first test in t
 - **Marker build:** replace every untranslated line with `[id] The quick brown fox...` at full box width.
   - Boot it and tour the game with `emu.py`. Every box shows its id, overflow and paging show up at once, and anything still Japanese is text you haven't extracted.
   - Lines whose marker shows up somewhere odd (or nowhere) are non-text or reused buffers.
+  - Marker filler must obey each row's budget once budgets exist, or the marker tour reports overflows that are only filler.
 - **Engine spike:** decide the font early and prove it in-game. Options:
   - half-width;
   - VWF;
@@ -113,6 +114,8 @@ Never derive a limit from the Japanese length. Limits guessed that way (a 16-cha
 - **Windows the script opens or resizes** (an open-window opcode with a size argument): scan the script for those opcodes and give their lines per-entry limits. A 20-character box once got the default 30.
 - **Scrolling and paged views** (encyclopedia, help, logs): scroll the longest marker to its last line. The scroll or page limit is often a separate table sized from the Japanese line counts; one article stopped scrolling before its end.
 - Tag each limit in the window data as measured (with the shot) or guess. A LONG line against a guessed limit means measure it, not abbreviate.
+- **Budgets per form, then a wrapper:** translators write unbroken English and a tool word-wraps it per row to the form's measured pixels, with a balanced wrap (the narrowest cap that keeps the line count). Two rules SNEX's tours found: the page-advance icon sat at the end of the last line, so every 3rd dialogue line was shorter (300 vs 336 px); and a 4-line row split into a continuation box mid-sentence, so the lint checks that line 3 of a box ends a sentence (131 rows rewritten).
+- **A show-on-demand tool** that opens any box kind with ruler text in an idle scene measures each budget in about a minute (`emulator-qa.md` §Debug tool, warp patterns).
 
 **Done when** every variant has a measured budget and the torture line renders correctly.
 
@@ -178,6 +181,7 @@ Tool-side pitfalls:
 - JSON written on Windows got CRLF and churned every diff: open writers with `newline='\n'`.
 - Pillow text rendering differs between machines: use `layout_engine=ImageFont.Layout.BASIC`.
 - Windows-reserved file names (`CON`, `AUX`, `NUL`, `PRN`, `COM1`) as scene or file ids break checkout; prefix them.
+- Claude Code's Edit tool strips trailing whitespace: rows whose English must be `' '`, or whose Japanese ends in full-width spaces the English keeps, need a scripted write that copies the whitespace from the Japanese.
 
 ## Building on an earlier patch
 

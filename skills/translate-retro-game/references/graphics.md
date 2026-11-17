@@ -43,8 +43,26 @@ A tour only sees what it visits. Also do a **static sweep**: render every raw an
 ## When the text is a texture (PSP, PS2, 3D-era consoles)
 
 There are no tiles or VRAM dumps to chase: images are stored whole (PSP: GIM; PS2: TIM2) inside archives. Find them by unpacking the game, not by tracing the screen. Contact-sheet every unique image, redraw the Japanese ones at the same pixel size, and let the build write them back byte-for-byte compatible (`platform-psp.md`, `platform-ps2.md`; `typeset.py`, `gim.py`, `tim2.py`, `showgim.py`). Rules that held:
-- Match the original's look: copy its colour (`typeset.dominant`), its width (condensed fonts + `xscale` for tall narrow lettering), its glow or outline. Read the layout file for the sprite's real size and anchor so text sits where the sprite is drawn.
-- Remove old text over artwork with `typeset.inpaint`, then draw; a flat clear leaves a hole.
+- Match the original's look: copy its colour (`typeset.dominant`), its width (condensed fonts + `xscale` for tall narrow lettering), its glow or outline (§Redraw standards). Read the layout file for the sprite's real size and anchor so text sits where the sprite is drawn.
+- Remove old text over artwork from the original ground first (§Redraw standards); `typeset.inpaint` only when no clean ground exists. A flat clear leaves a hole.
 - Keep each redraw script in the repo (`tools/gen_gfx.py`-style, one section per screen, a dictionary of translations): rerunning it regenerates every PNG, so a wording change costs one command.
 - Check every replacement next to the original, then once in the emulator; row-wise bands (`bands()`/`segments()` helpers in the generator) find the original text rows to redraw at the same places.
 - Translations of text pictures are listed with the same glossary as any text; put per-line strings in a tsv beside the generator (`notes/subs.tsv`-style).
+- Insert into **every copy** of a texture (the same pixel block in several files, palette variants too) and keep each file's palette: unchanged pixels keep their index.
+- Texture games need a coverage list for phase 8: `emulator-qa.md` §Visual QA, Graphics coverage tracker.
+
+## Redraw standards (what the user accepted on a texture-heavy game)
+
+From SNEX (PS2, ~330 texture targets), where "as original as possible" (font style, fill, outline colour and width, shadow) was the user's bar.
+
+- **Original ground first** (a user ruling that held all project): before generating or blending any background behind redrawn text, search every decoded texture for the clean ground (a sibling screen, the same backdrop without headers, a twin card). Only if none exists, rebuild from the same texture's own clean pixels. Synthesized plates (row ramps, diffusion fills) over textured art read as blur and were rejected.
+- **Measure the original lettering layer by layer** before drawing: walk in from the clear pixels (transparent sprites) or out from the fill (opaque art), one colour per step; extra width at the bottom/right is the drop shadow. Then draw at 4× with exact outline rings from a distance transform. Measured values fixed inverted options rows, missing outlines and wrong fills that eyeballing had missed.
+- **The game's own Latin** (HUD "Lv./HP", banners) is the best font reference. Matches that worked (all OFL): a VAG-Rounded-like heavy rounded sans → Nunito Black; bold serif cards → Liberation Serif Bold; squarish credits → Oxanium.
+- **Shadows:** one drop shadow per component, cast outside its whole footprint, never onto its own colours.
+- **Pages that exist at two sizes** (640 and 512 wide): draw at the larger size and BOX-downsample. LANCZOS left halos.
+- **Help and tutorial pages with screenshots inside** were the hardest graphics on the project (three rounds):
+  - rejected: erasing Japanese inside the embedded screenshots (smearing), pasting art from old pages (solid bubbles, cut corners, ghosting), redrawing the developers' highlight frames round wider English tabs (reverted);
+  - accepted: rebuild the empty page (background from the game's real assets; the frame and text box as a consensus over all pages), paste real English screenshots taken in game inside a drawn border, and draw callouts, bubbles, arrows and lettering fresh, sized for the English. Zooms are cut from your own screenshots, icons from game textures. Gameplay frames the debug tool can't produce may be cut from the Japanese page (user ruling).
+- **Names spelled one kana per slot** (a "true name" collected one fragment per kana): English letters don't split per kana. Split each English name into one piece per kana (≤ 3 letters; get the list approved by the user) and hook the screens to centre or squeeze one piece per slot.
+- **Title logos:** measure each layer (outline, inner line, gradient, rim/glow alpha by distance) and rebuild the derived textures (silhouette, glow) from the new logo with the measured rule. The logo also appears inside movies, where only the pixels the English changes should be replaced.
+- **Ask before redrawing beyond what was asked.** A well-meant improvement (bulges added to a frame) was reverted.

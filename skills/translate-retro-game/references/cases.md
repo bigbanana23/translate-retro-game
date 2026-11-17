@@ -24,6 +24,18 @@ Failures from other translation projects, found by what you see rather than by c
 | A Yes/No prompt crashes, or "No" draws past the window | The wrap tool rewrote the line break before the choice (plain newline → indent code) | Keep every control code before a choice exactly as in the JP; lint the line structure in front of choices |
 | A label stays Japanese, but no string or pointer for it exists | The code builds it from glyph codes in instruction immediates | Grep code for the codes as immediates (`pipeline.md` §Extract) |
 
+## Text objects and layout (font-atlas renderers: PS2 and later)
+
+| Symptom | What it turned out to be | Check |
+|---|---|---|
+| An English text object shows nothing at all | Longer than the largest atlas slot / object capacity; the engine draws nothing rather than clip | Size objects from pixel-measured cells and cap at the largest slot, so long text clips instead of vanishing (`platform-ps2.md` §Text and rendering) |
+| Some list entries are empty only after another screen was opened | That screen kept its text objects alive and held the big slots | Count used slots per screen from a RAM dump; smaller objects for long-lived text |
+| Crash in an unrelated routine, or a hang, opening a page with long help text | A per-character object array (36) overflowed into the next structure | Budget such boxes in units, not pixels; hook the layout by width |
+| "Obtained s!" | The VWF pair PAD split a `%s` conversion | Keep printf conversions whole on an even offset |
+| Choice cursor covers the first letter | The cursor was placed at the line's x with no offset; Japanese glyphs had a 4 px inner margin | Move the cursor x left |
+| Narration block sits high, or its band is too tall | Line count taken from padded empty lines | Count lines to the last non-empty one |
+| English off-centre or clipped in windows, centred narration or two-column menus | Code sizes or centres by `strlen × cell` | Hook each site to use pixel width |
+
 ## Compression and assets
 
 | Symptom | What it turned out to be | Check |
@@ -52,6 +64,9 @@ Failures from other translation projects, found by what you see rather than by c
 | Glyphs fit their cells but are clipped in game | The renderer draws fewer rows than the cell has | Measure the drawn ink rows; lint glyph height against them |
 | A second cursor or old arrow stays on screen | The VWF skips blank pixels, so the blank glyph meant to erase the old arrow draws nothing | Draw blank glyphs opaque (background colour) |
 | A symbol (♫) or a save-slot label (持金) draws as garbage after freeing "unused" kanji tiles | Something still drew those tiles: stitched fragments, system messages, labels outside the script | Build the keep-set from every text source (script, code strings, system messages, fragments, labels); test that each glyph in it keeps its tiles |
+| Menu digits turn to blocks after visiting another screen | A texture file grew; files after it in the RAM heap and run-time VRAM allocations shifted | Pack resized pixels into the old images' blocks first; keep growth small (`platform-ps2.md` §Graphics) |
+| Faint vertical lines through redrawn lettering on tiled textures | The GS filters tile-edge texels against transparency | Overlap tiles 2 px in the layout and draw across them; keep a 1 px clear margin |
+| Letters missing from a title made of per-glyph tiles | Ink in the gaps between tiles is never drawn | Re-space the tiles in the layout |
 
 ## Discs and platforms
 
@@ -62,6 +77,9 @@ Failures from other translation projects, found by what you see rather than by c
 | PSP: game works but stalls when the player accepts "install data" | Install payload removed, install option still reachable | Boot with no save and accept every first-run prompt |
 | PS1: a hook in code reloaded at runtime acts half-patched | Trampoline spans two I-cache lines, one stale | Keep the trampoline in one cache line; run the hook body through the uncached KSEG1 alias (`0xA0…`) |
 | PC Engine: an immediate in a handler looks like a bank number | It was a BIOS scheduler argument | Read MPR state at the call, not the constant |
+| PS2: crash on map change ("Jump to unaligned address") in a state that worked yesterday | The savestate came from an older build (it holds the ELF and cached file offsets) | Regenerate states for every build |
+| PS2: the memory card browser shows a blank title | An ASCII byte in the `icon.sys` title | Full-width conversion hook; ≤ 16 characters a line |
+| PS2: a scene from a savestate says the memory card is unformatted | The game read the card once at boot, and the state was made with another card | Cold-boot card scenes with their card fixture |
 
 ## Process
 
@@ -76,3 +94,4 @@ Failures from other translation projects, found by what you see rather than by c
 | A token copied from an earlier patch behaves differently | Same bytes, different meaning in this engine | Confirm each control code in this game |
 | A playtester's bug won't go away whatever you change | It is the original game's behaviour (title art, doubled rows, a black screen after a battle) | Replay the cited step on the original ROM first (`play.py --route`, `emulator-qa.md` §Agent playtest) |
 | A route's presses do nothing from a user's savestate | The state was taken in the title attract demo, which ignores input | Check for a demo before debugging the route; a demo is also a free deterministic test |
+| A warped field stays black or white forever | The warp skipped the event that sets the chapter/story variable the field's scenes depend on | Set that variable in the warp before adding fade-in workarounds |

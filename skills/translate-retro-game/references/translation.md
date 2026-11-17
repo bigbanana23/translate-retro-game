@@ -43,6 +43,8 @@ How to turn extracted Japanese into reviewed English with parallel agents (subag
   - match glossary terms only on whole kana/kanji runs, never as substrings (ミン inside タイミング, くも inside ぼくも);
   - keep entries that share a fragment (one string split around a number the game draws, `dup` ids) in one batch, or translate the shared pieces first: three batches used three conventions for the same fragments;
   - the encodable-character check reads the project table, not plain ASCII (♥ was a table glyph).
+- **Translate everything extracted**, including lines a strict reachability walk can't reach: sampled ones on SNEX were real story lines.
+- **Games where the player picks one of two leads:** almost every event exists twice with the lines mirrored. Put each pair in the same batch and translate them together (same facts, each lead's voice). Rows shared by different speakers need speaker-neutral English.
 
 ## Translator dispatch
 
@@ -84,6 +86,7 @@ The merge refuses bad batches. The build/lint stays the hard gate.
 - A subagent cannot write its report to a file: tell it to return the report as its final message. Dispatch only models the harness offers (a ruling like "use model X for reviews" is unusable if the agent tool lacks X; say which model ran).
 - Fix Critical and Important per batch. **Defer Minors to one polish pass** at the end; per-bank fix rounds for Minors wasted a lot of turns.
 - **Whole-project sampled review** (~120–150 entries across the game) before release catches drift that per-batch review misses.
+- **Whole-script story pass** for a story game, after translation: lay the script out once per row in game order and give one reviewer per chapter. It catches what batch review can't: wrong pronouns for characters revealed later, sarcasm where the line is an apology, broken gag pairs, register drift (110 rows fixed on SNEX).
 - Things reviewers missed and users caught:
   - a joke losing half its gag;
   - "1st" shown as "1th";
@@ -122,6 +125,7 @@ Cloning English into another language (Vietnamese on top of English, same engine
   1. engine (wider box, extra line or page, VWF, tiny font, relocation);
   2. rephrase without losing meaning;
   3. abbreviate only as a last resort, flagged to the user.
+- Fixed-width fields (a map screen, the save list) may still need short forms after the engine work (squeezing a name by x scale came first on SNEX). Take them only by user ruling and list them as glossary exceptions the lint accepts.
 - Placeholders (`@I`, `@E`, `[name]`): no suffixes glued on, singular-safe pronouns, no a/an right before them.
 
 ## Glossary upkeep
