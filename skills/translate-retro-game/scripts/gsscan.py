@@ -1,7 +1,8 @@
 """Find PS2 textures stored as GS upload packets (games with no TIM2), and decode raw GS pixel blocks to PNG.
 
     python -X utf8 gsscan.py scan FILE|DIR.. [--min 8]      list every upload found (offset, PSM, size, data, TEX0)
-    python -X utf8 gsscan.py raw FILE OFF W H PSM OUT.png [--clut OFF] [--clut-psm 0] [--no-csm1] [--alpha-x2]
+    python -X utf8 gsscan.py raw FILE OFF W H PSM OUT.png [--clut OFF] [--clut-psm 0] [--no-csm1] [--alpha-x2] [--swz8]
+    python -X utf8 gsscan.py --selftest
 
 A texture upload is a GIF tag in A+D mode followed by 64-bit register writes, each a 16-byte qword
 `u64 value, u8 register, 7 zero bytes`: BITBLTBUF (0x50: DBP, DBW, DPSM in byte 7 bits 0-5), TRXPOS (0x51),
@@ -13,7 +14,10 @@ header: confirm with `raw`.
 PSM: 0x00 PSMCT32, 0x01 PSMCT24, 0x02 PSMCT16, 0x13 PSMT8, 0x14 PSMT4. Pixels are taken as linear (a host-to-local
 transfer); a swizzled block decodes as noise and needs a per-game unswizzle. PSMT4 is low nibble first. 8-bit CLUTs
 in CSM1 order (entries 8-15 and 16-23 swapped in every 32) are unswizzled unless --no-csm1. GS alpha runs 0-0x80;
---alpha-x2 maps 0x80 to 255 for viewing."""
+--alpha-x2 maps 0x80 to 255 for viewing.
+--swz8: the 8-bit pixels at OFF are a PSMT8-swizzled raster W wide (a RenderWare raster in a RAM dump: disc files
+are linear, RwRasterUnlock re-swizzles in RAM). psmt8_offset / swizzle8 / unswizzle8 are the library side, for code
+that must write a live raster."""
 import os
 import struct
 import sys
@@ -77,6 +81,33 @@ def unswizzle_csm1(pal):
     return [pal[(i & ~0x18) | ((i & 8) << 1) | ((i & 16) >> 1)] for i in range(len(pal))] if len(pal) == 256 else pal
 
 
+def psmt8_offset(x, y, w):
+    """Byte offset of pixel (x, y) in an 8-bit raster W wide stored PSMT8-swizzled (as the GS lays it out; RenderWare
+    keeps its 8-bit rasters this way in RAM). Black/Matrix II, checked against RAM dumps of its 512- and 1024-wide
+    text rasters: 16x16 blocks of 256 bytes; inside, a column swap every 4 rows and 4-byte groups that interleave two
+    rows. W is a multiple of 16."""
+    block = (y & ~15) * w + (x & ~15) * 2
+    column = ((x + ((y + 2) >> 2 & 1) * 4) & 7) * 4
+    pos_y = (((y & ~3) >> 1) + (y & 1)) & 7
+    return block + column + pos_y * w * 2 + ((y >> 1) & 1) + ((x >> 2) & 2)
+
+
+def unswizzle8(b, off, w, h):
+    """Linear W x H indices from a PSMT8-swizzled raster at OFF (H a multiple of 16)."""
+    return bytes(b[off + psmt8_offset(x, y, w)] for y in range(h) for x in range(w))
+
+
+def swizzle8(linear, w, h):
+    """Inverse of unswizzle8: the bytes to write into a live swizzled raster (or patch one pixel at
+    psmt8_offset(x, y, w): code that writes a raster RenderWare keeps swizzled must use this, or lock/unlock it, and
+    locking every frame stalls on the GS)."""
+    out = bytearray(w * h)
+    for y in range(h):
+        for x in range(w):
+            out[psmt8_offset(x, y, w)] = linear[y * w + x]
+    return bytes(out)
+
+
 def read_colors(b, off, n, psm):
     if psm in (0x00, 0x01):
         step = 4 if psm == 0 else 3
@@ -89,16 +120,21 @@ def read_colors(b, off, n, psm):
     return out
 
 
-def decode(b, off, w, h, psm, clut=None, clut_psm=0, csm1=True, alpha_x2=False):
+def decode(b, off, w, h, psm, clut=None, clut_psm=0, csm1=True, alpha_x2=False, swz8=False):
     from PIL import Image
     bpp = PSM[psm][1]
+    src = b  # the CLUT offset is into the file, not the unswizzled pixels
+    if swz8:
+        if bpp != 8:
+            raise ValueError("--swz8 is for 8-bit (PSMT8) rasters")
+        b, off = unswizzle8(b, off, w, h), 0
     if bpp >= 16:
         px = read_colors(b, off, w * h, psm)
     else:
         n = w * h
         raw = b[off:off + (n * bpp + 7) // 8]
         idx = raw if bpp == 8 else bytes(v for x in raw for v in (x & 15, x >> 4))
-        pal = read_colors(b, clut, 1 << bpp, clut_psm) if clut is not None else [(i, i, i, 0x80) for i in
+        pal = read_colors(src, clut, 1 << bpp, clut_psm) if clut is not None else [(i, i, i, 0x80) for i in
                                                                                     range(0, 256, 256 >> bpp)]
         if csm1:
             pal = unswizzle_csm1(pal)
@@ -118,11 +154,13 @@ def main(argv=None):
     ap.add_argument('--clut-psm', type=lambda s: int(s, 0), default=0)
     ap.add_argument('--no-csm1', action='store_true')
     ap.add_argument('--alpha-x2', action='store_true')
+    ap.add_argument('--swz8', action='store_true', help='raw: the PSMT8 pixels are GS-swizzled (a RAM raster), W = stride')
     a = ap.parse_args(argv)
     if a.cmd == 'raw':
         f, off, w, h, psm, out = a.args
         b = open(f, 'rb').read()
-        decode(b, int(off, 0), int(w), int(h), int(psm, 0), a.clut, a.clut_psm, not a.no_csm1, a.alpha_x2).save(out)
+        decode(b, int(off, 0), int(w), int(h), int(psm, 0), a.clut, a.clut_psm, not a.no_csm1, a.alpha_x2,
+               a.swz8).save(out)
         print('wrote', out)
         return 0
     files = []
@@ -144,5 +182,18 @@ def main(argv=None):
     return 0
 
 
+def selftest():
+    for w, h in ((16, 16), (64, 32), (512, 48)):
+        offs = {psmt8_offset(x, y, w) for y in range(h) for x in range(w)}
+        assert offs == set(range(w * h)), (w, h)  # a permutation of the raster's bytes
+        lin = bytes((x * 7 + y * 13) & 0xFF for y in range(h) for x in range(w))
+        assert unswizzle8(swizzle8(lin, w, h), 0, w, h) == lin
+    # pinned values of the formula Black/Matrix II's hook used (asm swz8), W = 512
+    assert [psmt8_offset(x, 0, 512) for x in range(8)] == [0, 4, 8, 12, 16, 20, 24, 28]
+    assert [psmt8_offset(0, y, 512) for y in range(8)] == [0, 1024, 17, 1041, 2064, 3088, 2049, 3073]
+    assert psmt8_offset(16, 0, 512) == 32 and psmt8_offset(0, 16, 512) == 8192
+    print('selftest ok')
+
+
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(selftest() if sys.argv[1:] == ['--selftest'] else main())

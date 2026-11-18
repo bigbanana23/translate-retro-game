@@ -10,6 +10,8 @@ Screens that only show mid-game are the ones that get missed: chapter and title 
 
 A tour only sees what it visits. Also do a **static sweep**: render every raw and decompressed graphics region of the ROM (or every image file of a filesystem game) into numbered sheets with an offset index (`tiles.py render`), and give the sheets in chunks to read-only reviewer subagents that list every Japanese cell. Have the sweep script print every region it skipped and why, never drop one silently (a palette that came after its bank hid 193 banks in one survey). Tour-only surveys missed sprite tags (修行中, `Ⓑ➔もどる`), result labels and name-entry keyboards, which shipped Japanese.
 
+**Survey the game's own English lettering too:** the case and typeface of every existing English label (HUD, menus, banners), recorded as the convention in the style samples. On Black/Matrix II the user's playtest found new labels in proper case beside the game's capitals (EXP, BLOOD, MONEY), and three rulings followed (proper case, all caps, menu entries back to proper case).
+
 **Done when** every Japanese-on-screen element from the marker tour and the static sweep is either a known string or a row in that list.
 
 ## Find the source
@@ -50,6 +52,10 @@ There are no tiles or VRAM dumps to chase: images are stored whole (PSP: GIM; PS
 - Translations of text pictures are listed with the same glossary as any text; put per-line strings in a tsv beside the generator (`notes/subs.tsv`-style).
 - Insert into **every copy** of a texture (the same pixel block in several files, palette variants too) and keep each file's palette: unchanged pixels keep their index.
 - Texture games need a coverage list for phase 8: `emulator-qa.md` §Visual QA, Graphics coverage tracker.
+- **Sprites cut from a texture by rects** (one label per rect; PS2 RenderWare: `platform-ps2.md` §RenderWare): the rects usually live in data, so a label can widen with no code change. A **probe build** that fills every empty texture pixel with a checkerboard shows on screen which rects reach past their label (blocks appear) and which are tight. Per-label rects need ink boundaries: segment the ink along each texture band to find each label's box. Keep 2 px of clear pixels around any rect a sprite samples (bilinear filtering reads a texel past the rect), and test that no pixel changed outside the declared boxes.
+- **Every copy of a label:** a selected, glow or jittered variant (2-4 per label on Black/Matrix II) needs the same lettering at the same centre.
+- **Centre on the plaque, not the Japanese ink.** Words centred on the kanji's ink or the cell pitch sat up to 10 px off; centring on the plaque's opaque box, by cap-to-baseline height, fixed all six menus.
+- **Icons are art too:** don't copy icons from other games (a user asked for status-ailment icons from another title; they are not ours to use). Offer openly licensed sets (game-icons.net, CC BY 3.0, credited) or hand-pixelled pictograms.
 
 ## Redraw standards (what the user accepted on a texture-heavy game)
 

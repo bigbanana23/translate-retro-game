@@ -12,7 +12,7 @@ What to get for each platform, and where. Never download ROMs: the user supplies
 
 | Tool | Get it | Notes |
 |---|---|---|
-| Python 3.10+ | python.org | Scripts here are stdlib only, except `disasm.py` (capstone). Run with `-X utf8`. |
+| Python 3.10+ | python.org | Scripts here are stdlib only, except `disasm.py` (capstone) and the image and frame tools: Pillow for `typeset.py`, `showgim.py`, `gim.py`/`tim2.py`/`gsscan.py` PNG export; Pillow + numpy for `qa_min.py`, `framejit.py`, `p2s.py free`; PyAV + numpy for `pss.py`. Run with `-X utf8`. |
 | git | git-scm.com | Step 0 installs a pre-commit hook. |
 | The user's ROM / disc dump | the user | Put it in `rom/` (gitignored). Check its hash against No-Intro (cartridges) or Redump (discs) and record it in `rom.sha1` (the build checks it) and the README. |
 
@@ -50,6 +50,12 @@ The user may playtest in a different emulator (bsnes, melonDS, DuckStation...). 
 | BPS (SNES, GBA ≤16 MiB) | `$SKILL/scripts/bps.py` (included) | also Flips: github.com/Alcaro/Flips |
 | xdelta3 (discs, NDS, large GBA) | xdelta3 | github.com/jmacd/xdelta-gpl (Releases) |
 | IPS (legacy, ≤16 MiB) | Flips | as above |
+
+## Machine and disk
+
+- **Disk:** a full PS2 tour's frames reached ~75 GB (Black/Matrix II, 346 scenes). Keep sheets, manifests and verdicts; delete frames once the sheets exist, and say before deleting that regenerating them takes hours. Check free space before a tour.
+- **Memory:** parallel PCSX2 tours ran out of memory at 3 jobs beside another project's PCSX2; 2 was stable. Make tours resumable.
+- **The skill from a local folder** (a local-folder plugin marketplace, a skill checked out for development): `tools/skill.py` finds only the plugin marketplace path, so set `TRANSLATE_SKILL` to the skill folder in `.claude/settings.local.json` (`"env": {"TRANSLATE_SKILL": "..."}`), not in the committed settings.
 
 ## Done when
 

@@ -19,6 +19,10 @@ image Read instead of sixteen.
 --div N       downscale; default 2, or 1 with --crop/--zoom.
 --rotate 90   clockwise, for games played sideways (vertical handheld text); 180/270 also work.
 --compare X   pair each frame with the same-named file in directory X, or with the one PNG X (left | right).
+--ticks X0    a ruler strip above each frame: ticks every 10 px (red), 50 (yellow), 100 (white) counted from source
+              x X0 (where the text starts). With --crop on a box's right edge and --zoom 4, it reads how many pixels
+              of text a box shows before it clips (the width gate):
+              sheet.py shot.png --crop 440,270,120,150 --zoom 4 --ticks 126
 """
 import argparse, glob, os, re, struct, zlib
 
@@ -164,6 +168,21 @@ def crop(img, x, y, w, h):
     return w, h, bpp, [r[x * bpp:(x + w) * bpp] for r in rows[y:y + h]]
 
 
+def ruler(img, x0, origin=0):
+    """img with a 9-row ruler strip on top: a tick at every source x where (x - x0) is a multiple of 10 (red, 3 rows),
+    50 (yellow, 6) or 100 (white, 9). origin is the source x of the image's first column (the crop's x)."""
+    w, h, bpp, rows = img
+    strip = [bytearray(b"\x20\x20\x20" + b"\xff" * (bpp - 3)) * w for _ in range(9)]
+    for x in range(w):
+        d = origin + x - x0
+        if d % 10:
+            continue
+        n, col = (9, b"\xff\xff\xff") if d % 100 == 0 else (6, b"\xff\xff\x00") if d % 50 == 0 else (3, b"\xff\x00\x00")
+        for y in range(n):
+            strip[y][x * bpp:x * bpp + 3] = col
+    return w, h + 9, bpp, [bytes(r) for r in strip] + list(rows)
+
+
 def rotate(img, deg):
     """Clockwise in 90-degree steps."""
     for _ in range(deg // 90 % 4):
@@ -208,7 +227,7 @@ def collect(srcs, lo=None, hi=None):
 
 
 def make(d, cols=4, div=None, limit=16, changed=0.0, out=None, lo=None, hi=None, box=None, scale=1, turn=0,
-         compare=None, side_max=MAX_SIDE):
+         compare=None, side_max=MAX_SIDE, ticks=None):
     """d: a directory, or a list of directories / PNG paths / globs. Writes sheet.png, sheet_2.png, ... so that no
     frame is dropped and no page is so large that the reader downscales it; returns the list of pages."""
     paths = collect(d, lo, hi)
@@ -219,7 +238,10 @@ def make(d, cols=4, div=None, limit=16, changed=0.0, out=None, lo=None, hi=None,
     kept = select(paths, changed) if changed else [(p, read_png(p)) for p in paths]
 
     def view(img):
-        return zoom(rotate(crop(img, *box) if box else img, turn), scale)
+        img = crop(img, *box) if box else img
+        if ticks is not None:
+            img = ruler(img, ticks, box[0] if box else 0)
+        return zoom(rotate(img, turn), scale)
     imgs = []
     for p, img in kept:
         img = view(img)
@@ -253,6 +275,9 @@ def _selftest():
     s = side(img, (1, 1, 4, [bytes([9, 9, 9, 255])]))
     assert s[:2] == (7, 2) and s[3][0].endswith(bytes([9] * 3)) and s[3][1].endswith(bytes(3))
     assert frame_no("x/f000300.png") == 300 and frame_no("final.png") is None
+    r = ruler((60, 1, 3, [bytes(180)]), x0=15, origin=5)  # source x 5..64; ticks at 15 (100s), 25, 35, 45, 55, 65..
+    assert r[:2] == (60, 10) and r[3][8][10 * 3:10 * 3 + 3] == b"\xff\xff\xff" and r[3][0][20 * 3] == 0xFF
+    assert r[3][5][20 * 3:20 * 3 + 3] == b"\x20\x20\x20" and r[3][0][11 * 3:11 * 3 + 3] == b"\x20\x20\x20"
     import tempfile
 
     def png(path, w, h, depth, ct, raw, extra=b""):
@@ -294,5 +319,7 @@ if __name__ == "__main__":
     ap.add_argument("--zoom", type=int, default=1)
     ap.add_argument("--rotate", type=int, default=0, choices=(0, 90, 180, 270))
     ap.add_argument("--compare", metavar="DIR2|PNG")
+    ap.add_argument("--ticks", type=int, metavar="X0", help="ruler above each frame, ticks every 10/50/100 px from x X0")
     a = ap.parse_args()
-    make(a.src, a.cols, a.div, a.max, a.changed, a.out, a.lo, a.hi, a.crop, a.zoom, a.rotate, a.compare)
+    make(a.src, a.cols, a.div, a.max, a.changed, a.out, a.lo, a.hi, a.crop, a.zoom, a.rotate, a.compare,
+         ticks=a.ticks)

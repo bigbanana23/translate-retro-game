@@ -27,7 +27,13 @@ Standing non-bugs, `ok` (the controller adds the game's own below):
 - text still typing out, a box mid-fade or mid-scroll, a cursor caught mid-blink;
 - a map or scene still loading after a warp;
 - anything identical in the original's sheet.
-- <game-specific: e.g. "the double cursor in the shop is the original's">
+
+## The game's own behaviour (confirmed against the original; the controller fills this in)
+Each entry: what it looks like, where, and how it was confirmed (same frames on the original, RAM identical).
+Examples from Black/Matrix II, both first reported as bugs:
+- one-frame white specks when a list first opens (the original shows the same frames);
+- the battle title card staying over the map after a warp (warp artefact; the original does the same).
+- <game-specific: specks, wipes, warp artefacts, a double cursor in the shop...>
 
 ## Verdicts
 Write your verdict file once you have read every sheet, one line per id in the chunk:

@@ -1,8 +1,17 @@
 """ARM/Thumb (GBA, NDS) and MIPS (PS1, PS2) disassembly and cross-references, via capstone (pip install capstone).
 
-    python -X utf8 disasm.py dis  FILE ADDR [COUNT] [--arch thumb|arm|mips|r5900] [--base HEX]
-    python -X utf8 disasm.py xref FILE TARGET       [--arch ...] [--base HEX]
+    python -X utf8 disasm.py dis  FILE ADDR|FUNC [COUNT] [--arch thumb|arm|mips|r5900] [--base HEX]
+    python -X utf8 disasm.py xref FILE TARGET|FUNC     [--arch ...] [--base HEX]
+    python -X utf8 disasm.py at   ELF ADDR..                       which function holds each address
+    python -X utf8 disasm.py hookcheck ELF WRITES [--writer REGEX]
     python -X utf8 disasm.py --selftest
+
+ELFs with a .symtab (elfsym.py; CodeWarrior builds keep it): ADDR/TARGET may be a function name, `dis FUNC` with no
+COUNT shows the whole function, function starts print as labels and every xref hit is tagged `func+off`.
+hookcheck: WRITES is the build's romdiff write log for this ELF (file offsets, romdiff.py --writes). It fails (exit 1)
+when an original branch or jump target, or a function symbol, lands strictly inside a span a write of more than 4
+bytes overwrites: the game would still jump into the middle of the hook. --writer limits it to writers whose name
+matches (e.g. the .asm file's name).
 
 FILE is a code image: a .gba ROM (base 08000000, Thumb by default), a PS-X EXE (base and MIPS from its header),
 a MIPS ELF (PS2 SLPS_123.45 / SLUS_..., IRX: loaded at its segments' addresses, r5900 by default), or a raw binary
@@ -17,9 +26,14 @@ you move may have several such references: fix every one.
 Named disasm.py, not dis.py: a dis.py next to your scripts shadows the standard library module.
 """
 import argparse
+import bisect
+import os
 import re
 import struct
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import elfsym  # noqa: E402
 
 try:
     import capstone
@@ -157,6 +171,58 @@ def xref_mips(data, base, target):
     return hits
 
 
+def branch_targets(d):
+    """(pc, target) of every branch and jump (j, jal, b*, bc0/1/2*) in a MIPS ELF's code: inside its FUNC symbols when
+    it has them (CodeWarrior puts data in the same executable segment, and data words decode as branches), else its
+    executable segments."""
+    segs = elfsym.segments(d)
+    ranges = [(v, v + sz) for v, sz, k, _ in elfsym.symbols(d) if k == 2 and sz] or \
+        [(v, v + filesz) for v, _, filesz, _, flags in segs if flags & 1]  # PF_X
+    out = []
+    for lo, hi in sorted(set(ranges)):
+        for pc in range(lo & ~3, hi - 3, 4):
+            o = elfsym.va2off(d, pc, segs)
+            if o is None:
+                break
+            w, = struct.unpack_from("<I", d, o)
+            op, rs, rt = w >> 26, w >> 21 & 31, w >> 16 & 31
+            if op in (2, 3):
+                out.append((pc, (pc + 4) & 0xF0000000 | (w & 0x3FFFFFF) << 2))
+            elif op in (4, 5, 6, 7, 20, 21, 22, 23) or op == 1 and rt in (0, 1, 2, 3, 16, 17, 18, 19) \
+                    or op in (16, 17, 18) and rs == 8:
+                out.append((pc, pc + 4 + (((w & 0xFFFF) ^ 0x8000) - 0x8000) * 4))
+    return out
+
+
+def hookcheck(d, writes, writer=None):
+    """[(what, target, span writer)] of original branch targets and function symbols strictly inside a write."""
+    segs = elfsym.segments(d)
+    spans = []
+    for o, old, _, by in writes:
+        va = elfsym.off2va(d, o, segs)
+        if va is not None and len(old) > 4 and (not writer or re.search(writer, by)):
+            spans.append((va, va + len(old), by))
+    spans.sort()
+    starts = [a for a, _, _ in spans]
+
+    def inside(t):
+        i = bisect.bisect_right(starts, t) - 1
+        return spans[i] if i >= 0 and spans[i][0] < t < spans[i][1] else None
+    hits = [(f"branch at {pc:08X}", t, s[2]) for pc, t in branch_targets(d) for s in [inside(t)] if s]
+    hits += [(f"function {n}", v, s[2]) for v, _, k, n in elfsym.symbols(d) if k == 2 for s in [inside(v)] if s]
+    return hits, len(spans)
+
+
+def resolve(arg, base, data, funcs):
+    """ADDR as hex, or a function name -> (address, function size or None)."""
+    if funcs and arg in funcs.by_name:
+        return funcs.by_name[arg]
+    try:
+        return as_addr(int(arg, 16), base, data), None
+    except ValueError:
+        sys.exit(f"{arg}: not a hex address" + ("" if funcs else " (and the file has no .symtab for names)"))
+
+
 def selftest():
     base = 0x80010000
     code = struct.pack("<IIII", 0x3C048002, 0x24848000 | 0, 0x0C000000 | (0x80020000 >> 2 & 0x3FFFFFF), 0x80018000)
@@ -188,6 +254,16 @@ def selftest():
     assert "ld" in lines[1] and "0x40($a0)" in lines[1] and "lq" in lines[2] and "-0x10($sp)" in lines[2], lines
     assert "mmi" in lines[3] and "jr" in lines[4], lines
     assert ("lui pair (lo at 000004)", 0) in xref_mips(img, b, 0x00100040)  # ld through a lui pair
+    # hookcheck: a beq at 0x100000 -> 0x100008; a 12-byte write over 0x100004..0x100010 contains it, a 4-byte one
+    # at 0x100008 doesn't count, a write starting at the target is fine
+    code = struct.pack("<4I", 0x10000001, 0, 0, 0x03E00008)
+    ph = struct.pack("<8I", 1, 0x80, 0x00100000, 0x00100000, len(code), len(code), 5, 0x10)
+    elf = (elf[:0x34] + ph).ljust(0x80, b"\0") + code
+    assert branch_targets(elf) == [(0x100000, 0x100008)], branch_targets(elf)
+    assert [h[1] for h in hookcheck(elf, [(0x84, bytes(12), bytes(12), "vwf.asm")])[0]] == [0x100008]
+    assert hookcheck(elf, [(0x88, bytes(4), bytes(4), "w")])[0] == []
+    assert hookcheck(elf, [(0x88, bytes(8), bytes(8), "w")])[0] == []
+    assert hookcheck(elf, [(0x84, bytes(12), bytes(12), "vwf.asm")], writer="other")[0] == []
     print("selftest ok")
 
 
@@ -196,22 +272,42 @@ def main():
     if sys.argv[1:] == ["--selftest"]:
         return selftest()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["dis", "xref"])
+    ap.add_argument("cmd", choices=["dis", "xref", "at", "hookcheck"])
     ap.add_argument("file")
-    ap.add_argument("addr", type=lambda s: int(s, 16))
-    ap.add_argument("count", nargs="?", type=int, default=40)
+    ap.add_argument("args", nargs="+", help="dis: ADDR|FUNC [COUNT]; xref: TARGET|FUNC; at: ADDR..; hookcheck: WRITES")
     ap.add_argument("--arch", choices=MODES)
     ap.add_argument("--base", type=lambda s: int(s, 16))
+    ap.add_argument("--writer", help="hookcheck: only writes whose writer name matches this regex")
     a = ap.parse_args()
+    raw = open(a.file, "rb").read()
+    funcs = elfsym.Funcs(raw) if raw[:4] == b"\x7fELF" and elfsym.sections(raw) else None
+    if a.cmd == "hookcheck":
+        import romdiff
+        hits, n = hookcheck(raw, romdiff.load_writes(a.args[0]), a.writer)
+        for what, t, by in hits[:50]:
+            print(f"{what} -> {t:08X} {funcs.name(t) if funcs else ''} inside {by}")
+        print(f"{len(hits)} targets inside {n} hook spans")
+        sys.exit(1 if hits else 0)
     data, base, arch = load(a.file, a.base, a.arch)
-    if a.cmd == "dis":
-        print("\n".join(dis(data, base, arch, a.addr, a.count)))
+    tag = (lambda addr: "  " + funcs.name(addr)) if funcs else (lambda addr: "")
+    if a.cmd == "at":
+        for x in a.args:
+            addr = as_addr(int(x, 16), base, data)
+            print(f"{addr:08X}{tag(addr) or '  (no .symtab)'}")
         return
-    target = as_addr(a.addr, base, data)
-    hits = xref_mips(data, base, target) if arch in ("mips", "r5900") else xref_arm(data, base, target)
+    addr, size = resolve(a.args[0], base, data, funcs)
+    if a.cmd == "dis":
+        count = int(a.args[1]) if len(a.args) > 1 else size // 4 if size else 40
+        for line in dis(data, base, arch, addr, count):
+            here = int(line[:8], 16)
+            if funcs and here in funcs.at:
+                print(f"{funcs.at[here]}:")
+            print(line)
+        return
+    hits = xref_mips(data, base, addr) if arch in ("mips", "r5900") else xref_arm(data, base, addr)
     for kind, off in hits:
-        print("%-28s file %06X  addr %08X" % (kind, off, base + off))
-    print(f"{len(hits)} references to {target:08X}")
+        print("%-28s file %06X  addr %08X%s" % (kind, off, base + off, tag(base + off)))
+    print(f"{len(hits)} references to {addr:08X}{tag(addr)}")
 
 
 if __name__ == "__main__":

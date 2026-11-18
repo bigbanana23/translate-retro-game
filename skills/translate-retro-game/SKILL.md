@@ -51,7 +51,8 @@ These are what earlier users settled on. Offer them as defaults instead of guess
   - the romanization source for names (official, earlier patch, Hepburn);
   - whether specs and plans need approval or are pre-approved (pre-approved means keep going through checkpoints, reporting at the end);
   - text drawn as graphics (titles, menus, banners) is in scope by default; ask which, if any, to leave Japanese;
-  - saves, memory cards or savestates the user already has: a head start while the debug tool (phase 2) is being built, not a substitute for it.
+  - saves, memory cards or savestates the user already has: a head start while the debug tool (phase 2) is being built, not a substitute for it;
+  - how they play: emulator, internal resolution / upscale and renderer. Run text QA at that setting too: both bugs that reached one PS2 project's user (text shake, letters shifting while typing) showed only at the 3x upscale they played at.
 
 ## Step 0: Set up the repo (once; skip if AGENTS.md or CLAUDE.md already lists build/check/smoke commands)
 
@@ -98,7 +99,7 @@ When the user reports an in-game bug, reproduce it with `emu.py` first, from the
 | `play.py SESSION --rom ROM [--script cheat.lua --var GOD=1]` / `play.py SESSION a down "right*40" [--every N]` / `--back N` / `--route [N]` | Turn-by-turn play from the last savestate, one shot per call: the playtester subagent's controller (`assets/playtester-brief.md`, `references/emulator-qa.md` §Agent playtest). `--script` (PS2: `--pnach`) runs a cheat on every step of the session; `--route` gives the session's presses as one route, to replay on a fixed or original ROM |
 | `lua/probes/`: `watch.lua`, `ramdump.lua`, `ppudump.lua`, `snes_romreads.lua`, `snes_dmalog.lua` | `--script` probes: who reads/writes an address, RAM dumps, PPU/VRAM dumps, SNES ROM-read and DMA logs |
 | `s9x_state.py STATE PREFIX` + `lua/probes/s9x_load.lua` | Run a player's Snes9x/RetroArch state in Mesen over a same-mode base state (`references/emulator-qa.md` §emu.py, Savestates) |
-| `sheet.py DIR\|PNG.. [--changed 0.02] [--from N --to M] [--crop x,y,w,h] [--zoom N] [--compare DIR2\|PNG]` | Contact sheets (paged, no frame dropped), or zoom into / pair single frames: `sheet.py shot.png --crop 8,150,240,40 --zoom 3` |
+| `sheet.py DIR\|PNG.. [--changed 0.02] [--from N --to M] [--crop x,y,w,h] [--zoom N] [--compare DIR2\|PNG] [--ticks X0]` | Contact sheets (paged, no frame dropped), or zoom into / pair single frames: `sheet.py shot.png --crop 8,150,240,40 --zoom 3`; `--ticks` adds a pixel ruler for reading a box's clip edge |
 | `qa_gate.py init\|todo\|check MANIFEST ...` | Visual-QA gate: manifest of tour sheets with hashes, chunk files for reviewer subagents (`assets/visual-qa-brief.md`), exit 1 while any sheet lacks a verdict newer than its last change (`references/emulator-qa.md` §Visual QA). The Claude Code guard blocks `gh release create` while it fails |
 | `jp_left.py BUILT --sjis\|--tbl jp.tbl [--slots F] [--known F] [--gba-ptrs] [--orig ORIG]` | Japanese runs still in the build; exit 1 if any. `--slots`/`--gba-ptrs` keep only text a pointer still reaches |
 | `relsearch.py`, `dis65816.py`, `disasm.py` (capstone), `ramsearch.py` | Recon: relative search, SNES / ARM / MIPS (PS1, PS2 ELF with R5900 ops) disassembly + xref, cheat-style RAM search |
@@ -106,6 +107,9 @@ When the user reports an in-game bug, reproduce it with `emu.py` first, from the
 | `iso9660.py`, `cpk.py`, `gim.py`, `sfo.py`, `showgim.py`, `typeset.py`, `jpscan.py` | PSP / 3D-era image work: ISO list/extract/patch, CRI CPK read/rebuild, GIM texture decode/encode, PARAM.SFO, side-by-side image sheets, English text rendering (Pillow), Japanese run scan in binaries (`references/platform-psp.md`) |
 | `tim2.py FILE [OUTDIR]` / `tim2.py scan BLOB` | PS2 TIM2 textures: decode to PNG, re-encode in place (CSM1 palettes handled), find TIM2s embedded in archives (some games use their own GS-packet format instead: `references/platform-ps2.md` §Graphics); `iso9660.py` also reads PS2 DVDs and raw `.bin/.cue` CD images |
 | `gsscan.py scan\|raw`, `pss.py info\|frames\|build`, `p2s.py free\|dump`, `mipsasm.py` | PS2: find textures stored as GS upload packets and decode raw GS pixels; swap a PSS movie's video (same size, audio untouched); free EE RAM across every savestate; a deterministic MIPS assembler for patches (`references/platform-ps2.md`) |
+| `elfsym.py syms\|strings\|at`, `disasm.py dis ELF FuncName` / `hookcheck ELF WRITES` | ELFs that keep `.symtab`/REL sections: named functions everywhere, every string a relocation reaches with its reference sites; fail when an original branch target lands inside a hook (`references/platform-ps2.md` §Executable) |
+| `armips.py lint\|log`, `dat.py list\|x\|check`, `pnachlog.py pnach\|read` | armips immediate-range lint and listing → romdiff write log; Flight-Plan `.DAT` containers with an every-level identity check; log a function's callers and arguments from a pnach hook (PS2) |
+| `qa_min.py --tour T --out O`, `framejit.py DIR [--box]` | Reduced visual-QA sheets (drop black, repeated and shared frames) for `qa_gate.py`; per-frame repeat / jump / flicker report over an every-frame capture (`ps2.py --step-from F`, `--upscale N`) |
 | `gfx_cover.py todo\|add` | Phase 8 graphics coverage: texture/movie targets not yet seen in English on the current build (`references/emulator-qa.md` §Visual QA) |
 | `bps.py make ORIG BUILT OUT.bps` / `apply` / `snes-checksum` | Patch with built-in re-apply check; SNES header checksum |
 | `romdiff.py ORIG NEW RANGES.. [--writes LOG]` | Fails on any byte changed outside allowed ranges; with the build's write log, also on wrong original bytes, overwritten or overlapping writes (`references/pipeline.md` §Checks) |

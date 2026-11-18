@@ -10,7 +10,8 @@
 A press is BUTTONS[*FRAMES]: "a", "a+up", "-" for none, held FRAMES frames. Buttons: SNES/GBA a b (x y) l r start
 select up down left right; NDS adds lid, t<x>,<y>; PS1 cross circle square triangle l1 r1 l2 r2 ...; PS2 as PS1
 plus l3 r3 and the left stick lup ldown lleft lright;
-(default 6), then --gap idle frames before the next press; --wait idle frames after the last one.
+(default 6; 12 on PS2, where 6-frame presses were dropped), then --gap idle frames before the next press; --wait idle
+frames after the last one.
 Prints the new step's screenshot (screens up to 480 px wide upscaled x2): read it, decide, call again.
 PS1: --bios (else emu.py's env PSX_BIOS / tools/bios lookup) is kept in SESSION/bios.txt for every later call;
 --sav is copied to SESSION/card.mcd, which every step boots with and keeps the game's writes in (the card is not
@@ -51,11 +52,11 @@ def system(rom):
     return emu.SYSTEMS[ext]
 
 
-def route(presses, gap, wait):
+def route(presses, gap, wait, hold=6):
     steps = []
     for p in presses:
         btn, _, n = p.partition("*")
-        steps += [f"{int(n or 6)} {btn}", f"{gap} -"]
+        steps += [f"{int(n or hold)} {btn}", f"{gap} -"]
     steps[-1] = f"{wait} -"  # the last gap becomes the final wait
     return ";".join(s for s in steps if not s.startswith("0 "))
 
@@ -157,7 +158,8 @@ def main():
     if new == 0:
         r = route([f"-*{a.wait or 600}"], 0, 0)
     elif a.presses:
-        r = route(a.presses, a.gap, 60 if a.wait is None else a.wait)
+        # PS2 runs in real time and menus dropped 6-frame presses (Black/Matrix II); 12 were reliable
+        r = route(a.presses, a.gap, 60 if a.wait is None else a.wait, hold=12 if ext == "p2s" else 6)
     else:
         r = f"{a.wait or 60} -"
     # DeSmuME (JIT) shows grey for ~85 frames after a state load: idle through it, keep it out of the sheets

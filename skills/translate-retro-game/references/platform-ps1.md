@@ -11,6 +11,7 @@
   - Patch strings in place where possible, never touch the tails of code overlays, and remap `lui`/`addiu` pairs when moving strings.
   - MIPS immediates sign-extend: `sltiu`/`addiu` with 0x8000-0xFFFF compare or add a negative number (`sltiu ...,0x8800` never matched; `addiu 0xb2f4` jumped to 0x8005b2f4 and hung boot). Use `ori` to build an unsigned low half, and `lui` + `addiu` with the high half rounded up when the low half is ≥ 0x8000.
   - armips `equ` is textual substitution: `-PADIDX` with `PADIDX equ A+B` becomes `-A+B`. Parenthesise every `equ` value.
+  - armips assembles an out-of-range literal immediate without a word (it wraps or sign-extends it). Run `$SKILL/scripts/armips.py lint asm/*.asm` as a test; `armips.py log LISTING ORIG NEW` turns the `-temp` listing into a `romdiff.py --writes` log, and `disasm.py hookcheck` checks no original branch target lands inside a hook (`platform-ps2.md` §Executable).
   - Unit-test asm hooks (e.g. under unicorn) with exact-PC asserts: a test that accepted any fetch fault passed a hook that hung the game.
   - Keep a committed `tools/re.py` (capstone disassembly, xref of `lui/addiu` pairs, savestate RAM read) instead of re-importing capstone inline in throwaway scripts.
 - **Text:** Shift-JIS, so use `jp_left.py --sjis`. Half-width ASCII may need a font/renderer patch.

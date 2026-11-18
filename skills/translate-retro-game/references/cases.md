@@ -23,6 +23,7 @@ Failures from other translation projects, found by what you see rather than by c
 | One translated string freezes a later, unrelated screen, or a name comes out cut ("Piyori") | The string is copied into a fixed RAM field or save-data slot sized for the Japanese | Bisect: build with half the entries translated, warp to the screen, repeat; then a per-id byte cap in the lint |
 | A Yes/No prompt crashes, or "No" draws past the window | The wrap tool rewrote the line break before the choice (plain newline → indent code) | Keep every control code before a choice exactly as in the JP; lint the line structure in front of choices |
 | A label stays Japanese, but no string or pointer for it exists | The code builds it from glyph codes in instruction immediates | Grep code for the codes as immediates (`pipeline.md` §Extract) |
+| Black screen after accepting a default name (7 letters) | Name entry copied the default name 2 bytes at a time with no bound and ran past its 6 slots | Look for unbounded per-character copies sized for full-width text |
 
 ## Text objects and layout (font-atlas renderers: PS2 and later)
 
@@ -35,6 +36,13 @@ Failures from other translation projects, found by what you see rather than by c
 | Choice cursor covers the first letter | The cursor was placed at the line's x with no offset; Japanese glyphs had a 4 px inner margin | Move the cursor x left |
 | Narration block sits high, or its band is too tall | Line count taken from padded empty lines | Count lines to the last non-empty one |
 | English off-centre or clipped in windows, centred narration or two-column menus | Code sizes or centres by `strlen × cell` | Hook each site to use pixel width |
+| The fourth line of a box never shows | The engine stores 4 line pointers but draws 3 (the original loses the same line) | Measure lines per box in game, not from the storage size |
+| The next box's first line runs into this box | The one run with no "show box" command after it: extra English lines spill into the following box | Such a run keeps the Japanese line count exactly |
+| Long list entries reappear over their own start ("VWW WW100") | A 256-px list raster wraps pixel-wise | Budget each list well under the raster width (196 px on Black/Matrix II) |
+| A save or status label reads "ⅠCh", "Batt2", "Cleare" | Code `memcpy`s a fixed number of bytes of a Japanese word into a built string | Grep code-built strings for byte counts sized to Japanese words; patch the copy length and prefix |
+| Enemy A/B tags (or other suffixes) missing under English names | Code reads the tag from the name's last full-width cell | Find code that parses name text, not only code that draws it |
+| Letters shift right while text types, only upscaled (3x) | The reveal widens the text quad each step; upscaled resampling moves letters by subpixels (the original does it too) | Reveal inside the texture with a full-width quad; QA text reveal at the user's upscale (`emulator-qa.md` §Visual QA) |
+| The picture shakes and flickers while text types | The reveal locks and unlocks the raster every step; each lock waits for the GS and unlock re-swizzles the whole raster | Write revealed pixels straight into the swizzled raster; never lock per frame (`platform-ps2.md` §RenderWare) |
 
 ## Compression and assets
 
@@ -67,6 +75,7 @@ Failures from other translation projects, found by what you see rather than by c
 | Menu digits turn to blocks after visiting another screen | A texture file grew; files after it in the RAM heap and run-time VRAM allocations shifted | Pack resized pixels into the old images' blocks first; keep growth small (`platform-ps2.md` §Graphics) |
 | Faint vertical lines through redrawn lettering on tiled textures | The GS filters tile-edge texels against transparency | Overlap tiles 2 px in the layout and draw across them; keep a 1 px clear margin |
 | Letters missing from a title made of per-glyph tiles | Ink in the gaps between tiles is never drawn | Re-space the tiles in the layout |
+| Redrawn textures show red/blue specks in the new pixels only | The 8-bit palette was assumed CSM1 but stored in index order (or the reverse); unchanged pixels keep their index and hide it | Confirm palette order from an in-game shot of a redraw (`platform-ps2.md` §Graphics) |
 
 ## Discs and platforms
 
@@ -80,6 +89,11 @@ Failures from other translation projects, found by what you see rather than by c
 | PS2: crash on map change ("Jump to unaligned address") in a state that worked yesterday | The savestate came from an older build (it holds the ELF and cached file offsets) | Regenerate states for every build |
 | PS2: the memory card browser shows a blank title | An ASCII byte in the `icon.sys` title | Full-width conversion hook; ≤ 16 characters a line |
 | PS2: a scene from a savestate says the memory card is unformatted | The game read the card once at boot, and the state was made with another card | Cold-boot card scenes with their card fixture |
+| PS2: "no card" / "card full" warnings never appear in QA | PCSX2's default unformatted card in slot 2 counts as usable | Set both slots explicitly (`ps2.py --sav A,B`); patch the free-space compare to force "full" |
+| Every glyph draws as the glyph-0 icon after adding a code segment | crt0's bss-clear loop stores before it compares and zeroed the first 16 bytes past bss: the new segment's first instructions | Pad the new segment's start by 16 bytes; read the crt0 loop's bounds |
+| A hero name draws as half a heart; Japanese spacing cramped | armips wrapped an out-of-range `addiu` immediate and sign-extended `sltiu 0x8145`, with no error | `armips.py lint` as a test; use the original's two-instruction forms |
+| Black screen when warping straight from the title script | The event and world systems were never started | Warp from inside the new-game setup script, after its setup commands |
+| A warp crashes ("Jump to unmapped recLUT page") on the English build only | The warp's start pc came from the original script and landed mid-command in the longer English script | Map warp pcs to the rebuilt script |
 
 ## Process
 

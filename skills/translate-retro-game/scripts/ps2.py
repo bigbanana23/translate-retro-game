@@ -12,6 +12,7 @@ screenshots and exits with a real code. PCSX2 has no Lua and no headless mode; t
     python ps2.py GAME.iso --out DIR [--route FILE | --route-str "600 -;6 circle;120 -"] [--frames N] [--shots 300,900]
                   [--shot-every N] [--smoke] [--state F] [--save-state F] [--sav CARD.ps2] [--pnach F]..
                   [--mash N --mash-key circle] [--bios FILE] [--emu pcsx2-qt.exe] [--show] [--timeout SEC]
+                  [--speed N --clock ADDR | --slow F] [--step-from F] [--upscale N] [--ini "Section:Key=Value"]..
 (emu.py calls this for PS2 images and maps --state-in/--state-out to --state/--save-state.)
 
 Route: "FRAMES KEYS" steps separated by ';' or newlines, "#" comments; KEYS is '-' or buttons joined with '+':
@@ -24,6 +25,18 @@ scene with a mid-range CPU, and the rate varies by scene). It needs --clock ADDR
 every frame (find one with two RAM reads a second apart at normal speed, words up by ~60; check it on the title, a
 field and a cutscene): FRAMES then count the game's frames. While the counter stalls for half a second, jumps or goes
 back (boot, a reload), frames count by the wall clock at 60 per second again.
+--step-from F plays the route in real time up to frame F, then pauses PCSX2 and advances one frame at a time
+(FrameAdvance hotkey), shooting every frame (fNNNNNN.png = the picture after frame NNNNNN-1's input) and pressing
+the route's keys on exact frames, ~20 frames a second. For glitches a person sees while text types (shake, one-frame
+flicker, letters shifting): at full speed each shot spans several frames and late key releases turn taps into holds,
+so they never show. Start F just before the text; check the frames with framejit.py. --ram-at frames after F are
+read while paused (no tearing).
+--slow F runs PCSX2 at F (< 1) of its normal speed with the route clock scaled to match (no RAM counter needed):
+taps stay taps and --shot-every 2 keeps up with the game (each shot waits for the next presented frame, so
+--shot-every 1 falls one frame behind per shot; use --step-from for every frame). The default --timeout scales.
+--upscale N renders at N x the native resolution (PCSX2.ini [EmuCore/GS] upscale_multiplier); shots come out at
+that size. Most players run PCSX2 upscaled, and some bugs exist only there (a typewriter reveal by a widening quad
+shifted letters by subpixels at 3x and not at 1x): ask the user which setting they play at and QA text there too.
 --ini "Section:Key=Value" (repeatable) sets any other PCSX2.ini key for this run.
 --state boots straight into a PCSX2 .p2s state (-statefile); --save-state saves one at the end of the route (PINE).
 --sav CARD.ps2 copies a memory card image into slot 1 (each run otherwise gets a new, unformatted card in each slot);
@@ -51,6 +64,7 @@ BUTTONS = {"up": ("Up", "T", 0x54), "down": ("Down", "G", 0x47), "left": ("Left"
            "l3": ("L3", "4", 0x34), "r3": ("R3", "5", 0x35),
            "lup": ("LUp", "I", 0x49), "ldown": ("LDown", "K", 0x4B), "lleft": ("LLeft", "J", 0x4A), "lright": ("LRight", "L", 0x4C)}
 SHOT_KEY = ("F8", 0x77)
+ADVANCE_KEY, PAUSE_KEY = ("F9", 0x78), ("F10", 0x79)  # PCSX2 hotkeys FrameAdvance, TogglePause
 
 
 def find_emu(arg):
@@ -160,6 +174,8 @@ Type = DualShock2
 Type = None
 [Hotkeys]
 Screenshot = Keyboard/{SHOT_KEY[0]}
+FrameAdvance = Keyboard/{ADVANCE_KEY[0]}
+TogglePause = Keyboard/{PAUSE_KEY[0]}
 """
     if no_card:  # slot numbers left empty
         ini += "[MemoryCards]\n" + "".join(f"Slot{n}_Enable = false\n" for n in no_card)
@@ -270,6 +286,16 @@ def plan(steps, frames, shots):
             for f in stops if f <= frames]
 
 
+def keys_at(steps, f):
+    """The keys the route holds during frame F (none once it has ended)."""
+    acc = 0
+    for n, k in steps:
+        if f < acc + n:
+            return k
+        acc += n
+    return set()
+
+
 def parse_route(text):
     steps = []
     text = "\n".join(line.split("#")[0] for line in text.split("\n"))
@@ -297,12 +323,18 @@ def free_port():
 class Run:
     """One PCSX2 process on its own data folder; frame 0 is the moment PINE first reports the VM running."""
     def __init__(self, emu, iso, out, bios, state=None, card=None, pnach=(), show=False, timeout=120,
-                 speed=1.0, clock=None, ini=None):
-        """ini: {section: {key: value}} merged into this run's PCSX2.ini."""
+                 speed=1.0, clock=None, ini=None, slow=None):
+        """ini: {section: {key: value}} merged into this run's PCSX2.ini. slow: run at that fraction of normal speed,
+        frames counted by the wall clock at 60 x slow per second."""
         if speed != 1 and clock is None:
             raise ValueError("speed != 1 needs clock (a RAM frame counter): frames would count by the wall clock")
+        if slow is not None and not (0 < slow < 1 and speed == 1):
+            raise ValueError("slow must be in (0, 1) and can't be combined with speed")
         self.out = os.path.abspath(out)
         self.speed, self.clock = speed, clock
+        self.fps = FPS * (slow or 1)  # game frames per wall-clock second at the nominal speed
+        if slow:
+            speed = slow
         self.root = os.path.join(self.out, "pcsx2", "PCSX2")  # -datapath D puts everything in D/PCSX2
         shutil.rmtree(os.path.join(self.out, "pcsx2"), ignore_errors=True)
         self.port = free_port()
@@ -374,9 +406,9 @@ class Run:
 
     def frame(self):
         if self.clock is None:
-            return int((time.perf_counter() - self.t0) * FPS)
+            return int((time.perf_counter() - self.t0) * self.fps)
         now, v = time.perf_counter(), self.pine.u32(self.clock)
-        d, w = (v - self.c_v) & 0xFFFFFFFF, (now - self.c_t) * FPS
+        d, w = (v - self.c_v) & 0xFFFFFFFF, (now - self.c_t) * self.fps
         if 0 < d <= 16 * w + 8:  # the counter ran (up to 16x the wall clock)
             self.c_f += d
         elif d == 0 and w < 30:  # no new frame yet
@@ -388,7 +420,7 @@ class Run:
 
     def run_to(self, f):
         while True:
-            left = (f - self.frame()) / (FPS * max(self.speed, 1))
+            left = (f - self.frame()) / (self.fps * max(self.speed, 1))
             if left <= 0:
                 return
             time.sleep(min(max(left * 0.8, 0.002), 0.25))
@@ -435,6 +467,40 @@ class Run:
                     return dest
             time.sleep(0.005)
         raise RuntimeError(f"no screenshot within {wait}s (is the game window gone?)")
+
+    def tap(self, vk):
+        post_key(self.hwnd, vk, True)
+        post_key(self.hwnd, vk, False)  # hotkeys fire on release
+
+    def pause(self, want=True, wait=10):
+        """Pause (or resume) the VM and wait until PINE reports it."""
+        if (self.pine.status() == "paused") != want:
+            self.tap(PAUSE_KEY[1])
+        t = time.time()
+        while (self.pine.status() == "paused") != want:
+            if time.time() - t > wait:
+                raise RuntimeError("PCSX2 did not " + ("pause" if want else "resume"))
+            time.sleep(0.005)
+
+    def step_shot(self, name, wait=10):
+        """While paused: queue a screenshot, advance one frame, and return once that frame was grabbed. A queued
+        screenshot is taken at the next present, which a paused VM never makes, so the order matters."""
+        self.tap(SHOT_KEY[1])
+        time.sleep(0.02)
+        self.tap(ADVANCE_KEY[1])
+        t = time.time()
+        while time.time() - t < wait:
+            for line in self.log_lines():
+                m = re.search(r"Saving screenshot to '([^']+)'", line)
+                if m:
+                    self.pending.append((m[1], os.path.join(self.out, name)))
+                    self.collect()
+                    return
+                if "Failed to render/download screenshot" in line:
+                    sheetmod.write_png(os.path.join(self.out, name), 1, 1, [b"\0\0\0"])
+                    return
+            time.sleep(0.003)
+        raise RuntimeError(f"frame advance gave no screenshot within {wait}s")
 
     def collect(self, wait=0):
         """Move the screenshots PCSX2 has finished writing to their names; with WAIT, until all are done."""
@@ -499,8 +565,11 @@ def main(argv=None):
     ap.add_argument("--bios")
     ap.add_argument("--emu")
     ap.add_argument("--show", action="store_true", help="leave the game window on screen")
-    ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--timeout", type=int, help="seconds (default 600, divided by --slow)")
     ap.add_argument("--speed", type=float, default=1.0, help="PCSX2 speed multiplier (needs --clock)")
+    ap.add_argument("--slow", type=float, help="run at this fraction (< 1) of normal speed")
+    ap.add_argument("--step-from", type=int, help="from this frame on, advance one frame at a time with a shot of each")
+    ap.add_argument("--upscale", type=int, help="internal resolution multiplier (PCSX2 upscale_multiplier)")
     ap.add_argument("--ini", action="append", default=[], help='"Section:Key=Value" for PCSX2.ini (repeatable)')
     ap.add_argument("--clock", type=lambda s: int(s, 0), help="EE RAM address of a u32 game frame counter: FRAMES "
                                                                  "count game frames instead of wall-clock time")
@@ -509,6 +578,12 @@ def main(argv=None):
         sys.exit("ps2.py posts window messages: Windows only")
     if a.speed != 1 and a.clock is None:
         sys.exit("--speed needs --clock (a RAM frame counter)")
+    if a.slow is not None and not (0 < a.slow < 1 and a.speed == 1):
+        sys.exit("--slow takes a fraction below 1 and can't be combined with --speed")
+    if a.timeout is None:
+        a.timeout = int(600 / (a.slow or 1))
+    if a.upscale:
+        a.ini = [f"EmuCore/GS:upscale_multiplier={a.upscale}"] + a.ini
     steps = parse_route(open(a.route).read() if a.route else a.route_str or "")
     if a.mash:
         if not a.frames:
@@ -529,9 +604,10 @@ def main(argv=None):
     run, code, t_start, late = None, 0, time.time(), 0
     try:
         run = Run(find_emu(a.emu), a.iso, a.out, find_bios(a.bios), a.state, a.sav, a.pnach, a.show,
-                  speed=a.speed, clock=a.clock, ini=ini_args(a.ini))
+                  speed=a.speed, clock=a.clock, ini=ini_args(a.ini), slow=a.slow)
         print(f"emulator pid {run.p.pid}  {run.pine.serial()}  boot {time.time() - t_start:.1f}s", flush=True)
-        for f, stop, keys in plan(steps, frames, shots | dumps):
+        live = frames if a.step_from is None else min(a.step_from, frames)
+        for f, stop, keys in plan(steps, live, {s for s in shots | dumps if s <= live}):
             run.run_to(f)
             late = max(late, run.frame() - f)
             run.press(keys)
@@ -543,6 +619,18 @@ def main(argv=None):
             if time.time() - t_start > a.timeout:
                 code = 124
                 break
+        if code == 0 and live < frames:  # frame by frame from here: exact keys, a shot of every frame
+            run.pause()
+            for f in range(live, frames):
+                if f in dumps:  # paused: no tearing
+                    with open(os.path.join(a.out, f"ram_{f:06d}.bin"), "wb") as fh:
+                        fh.write(run.pine.read(0, RAM_SIZE))
+                run.press(keys_at(steps, f))
+                run.step_shot(f"f{f + 1:06d}.png")
+                if time.time() - t_start > a.timeout:
+                    code = 124
+                    break
+            run.pause(False)
         if code == 0:
             fin = run.shot("final.png")
             if a.save_state:
@@ -551,7 +639,7 @@ def main(argv=None):
                 raise RuntimeError(f"screenshots never written: {[d for _, d in run.pending]}")
             if a.smoke and sheetmod.is_blank(sheetmod.read_png(fin)):
                 code = 3
-        print(f"exit {code}  shots {len([s for s in shots if s <= frames])}  final {'yes' if code != 124 else 'no'}  "
+        print(f"exit {code}  shots {len([s for s in shots if s <= live]) + frames - live}  final {'yes' if code != 124 else 'no'}  "
               f"{time.time() - t_start:.1f}s for {frames} frames (presses up to {late} frames late)  dir {a.out}")
     except Exception as e:
         print("driver error:", e)
@@ -570,6 +658,9 @@ def _selftest():
     words = struct.pack("<3I", 0x464C457F, 0x12345678, 0x0000FFFF)
     assert elf_crc(words + b"\x01") == 0x464C457F ^ 0x12345678 ^ 0x0000FFFF  # a trailing partial word is ignored
     assert len({k for _, k, _ in BUTTONS.values()}) == len(BUTTONS)  # one key per button
+    assert not {k for _, _, k in BUTTONS.values()} & {SHOT_KEY[1], ADVANCE_KEY[1], PAUSE_KEY[1]}
+    st = parse_route("10 -;6 circle;20 -")
+    assert [keys_at(st, f) for f in (0, 9, 10, 15, 16, 40)] == [set(), set(), {"circle"}, {"circle"}, set(), set()]
     print("selftest ok")
 
 
