@@ -87,6 +87,8 @@ Failures from other translation projects, found by what you see rather than by c
 | PS1: a hook in code reloaded at runtime acts half-patched | Trampoline spans two I-cache lines, one stale | Keep the trampoline in one cache line; run the hook body through the uncached KSEG1 alias (`0xA0…`) |
 | PC Engine: an immediate in a handler looks like a bank number | It was a BIOS scheduler argument | Read MPR state at the call, not the constant |
 | PS2: crash on map change ("Jump to unaligned address") in a state that worked yesterday | The savestate came from an older build (it holds the ELF and cached file offsets) | Regenerate states for every build |
+| Dreamcast: saves read as corrupt, or the console ID changes on every boot, only in QA | Flycast was killed, so VMU and flash writes were lost | Close it with WM_CLOSE (`flycast.py` does); start again from a clean `data/` copy |
+| Dreamcast: a pointer search in 1ST_READ.BIN finds nothing | Code runs at 0x8C...... but pools hold the 0x0C...... mirror | `sh4.py refs` tries every mirror |
 | PS2: the memory card browser shows a blank title | An ASCII byte in the `icon.sys` title | Full-width conversion hook; ≤ 16 characters a line |
 | PS2: a scene from a savestate says the memory card is unformatted | The game read the card once at boot, and the state was made with another card | Cold-boot card scenes with their card fixture |
 | PS2: "no card" / "card full" warnings never appear in QA | PCSX2's default unformatted card in slot 2 counts as usable | Set both slots explicitly (`ps2.py --sav A,B`); patch the free-space compare to force "full" |

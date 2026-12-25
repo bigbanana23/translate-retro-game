@@ -255,6 +255,9 @@ def run(a):
         return run_psp(a)
     if ext in (".iso", ".cue", ".bin") and is_ps2(a.rom):
         return run_ps2(a)
+    if ext == ".gdi":
+        sys.exit("Dreamcast discs have their own driver: python flycast.py GAME.gdi --out DIR --route F --smoke "
+                 "(references/platform-dreamcast.md)")
     if a.pnach:
         sys.exit("--pnach is for PS2 discs (PCSX2)")
     system = SYSTEMS.get(ext)

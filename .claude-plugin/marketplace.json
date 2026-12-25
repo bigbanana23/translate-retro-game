@@ -3,20 +3,20 @@
   "name": "retro-translation",
   "description": "Skills for fan-translating Japanese retro games into English.",
   "owner": {
-    "name": "minhnhattonthat",
-    "url": "https://github.com/minhnhattonthat"
+    "name": "bigbanana23",
+    "url": "https://github.com/bigbanana23"
   },
   "plugins": [
     {
       "name": "translate-retro-game",
       "source": "./",
-      "description": "Playbook and tested tools for fan-translating Japanese retro games (SNES, GBA, NDS, PS1, PSP, PS2) into English.",
+      "description": "Playbook and tested tools for fan-translating Japanese retro games (SNES, GBA, NDS, PS1, PSP, PS2, Dreamcast) into English.",
       "author": {
-        "name": "minhnhattonthat"
+        "name": "bigbanana23"
       },
-      "homepage": "https://github.com/minhnhattonthat/translate-retro-game",
+      "homepage": "https://github.com/bigbanana23/translate-retro-game",
       "license": "MIT",
-      "keywords": ["rom-hacking", "translation", "fan-translation", "snes", "gba", "nds", "ps1", "psp", "ps2"]
+      "keywords": ["rom-hacking", "translation", "fan-translation", "snes", "gba", "nds", "ps1", "psp", "ps2", "dreamcast"]
     }
   ]
 }

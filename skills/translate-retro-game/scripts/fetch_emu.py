@@ -1,6 +1,6 @@
 """Download an emulator release that matches this machine's OS and CPU into the repo's own tools/<name>/.
 
-    python fetch_emu.py mesen|desmume|pcsx|ppsspp|ppsspp-headless|pcsx2|gba-bios|psx-bios|ps2-bios [--dest tools] [--force] [--dry-run] [--os windows|linux|macos] [--arch x64|arm64]
+    python fetch_emu.py mesen|desmume|pcsx|ppsspp|ppsspp-headless|pcsx2|flycast|gba-bios|psx-bios|ps2-bios [--dest tools] [--force] [--dry-run] [--os windows|linux|macos] [--arch x64|arm64]
 
 gba-bios / psx-bios / ps2-bios fetch a console BIOS (github.com/Abdess/retrobios) to tools/mesen/Firmware/gba_bios.bin,
 tools/bios/scph5500.bin (Japanese PS1) and tools/bios/ps2/scph50000_v170j.bin (Japanese PS2; its own folder, so the
@@ -38,6 +38,9 @@ TARGETS = {
         ("linux", "x64"): r"-linux-appimage-x64-Qt\.AppImage$", ("macos", "x64"): r"-macos-Qt\.tar\.xz$",
         ("macos", "arm64"): r"-macos-Qt\.tar\.xz$"},
      "github.com/PCSX2/pcsx2/releases"),
+    # stock Flycast, Lua included; pinned ("repo@tag") to the version flycast.py was written and used with
+    "flycast": ("flyinghead/flycast@v2.5", {("windows", "x64"): r"^flycast-win64-.*\.zip$", ("windows", "arm64"): r"^flycast-win64-.*\.zip$"},
+                "github.com/flyinghead/flycast/releases (flycast.py drives the Windows build only)"),
 }
 
 
@@ -89,7 +92,9 @@ def pick(name, os_, arch):
         bid = get(base + "/manifest.json", True)["builds"][0]["id"]
         path = get(f"{base}/manifest-{bid}.json", True)["path"]
         return os.path.basename(path), DISTRIB + path
-    rel = get(GH % repo, True)
+    repo, _, tag = repo.partition("@")
+    url = GH % repo
+    rel = get(url.replace("/latest", "/tags/" + tag) if tag else url, True)
     hits = [a for a in rel["assets"] if re.search(table[key], a["name"])]
     if not hits:
         sys.exit(f"{name} {rel['tag_name']} has no asset matching {table[key]} for {os_}/{arch}: see {page}")

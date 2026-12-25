@@ -1,6 +1,6 @@
 # translate-retro-game
 
-An [agent skill](https://skills.sh) for fan-translating Japanese retro games into English: SNES, GBA, NDS, PS1, PSP and PS2. Works with any coding agent that reads `SKILL.md` skills: Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, OpenCode and others.
+An [agent skill](https://skills.sh) for fan-translating Japanese retro games into English: SNES, GBA, NDS, PS1, PSP, PS2 and Dreamcast. Works with any coding agent that reads `SKILL.md` skills: Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, OpenCode and others.
 
 It is a playbook plus tested tools, distilled from eight finished fan translations. Its aim is a patch the player can test without acting as the agent's QA loop: the agent boots every build itself, screenshots the scenes it changed, and only hands over builds that pass.
 
@@ -17,19 +17,20 @@ It is a playbook plus tested tools, distilled from eight finished fan translatio
   | PS1 | PCSX-Redux |
   | PSP | PPSSPP (window hidden, WebSocket debugger) |
   | PS2 | stock PCSX2 (window off-screen, keys posted to it, PINE for RAM and states; wall-clock timing, no Lua) |
+  | Dreamcast | stock Flycast through its own driver, `flycast.py` (visible window, Lua, frame-exact routes) |
 
 - **ROM tools** (Python, stdlib only): leftover-Japanese scanner (`jp_left.py`, with pointer-reachability modes), BPS patch maker with re-apply verification (`bps.py`), write checker that also verifies each logged write against the original bytes (`romdiff.py`), table codec with control codes (`tbl.py`), contact sheets (`sheet.py`), and a visual-QA gate (`qa_gate.py`) that fails the release until read-only reviewer subagents have passed every contact sheet from the QA tour.
 - **Reverse-engineering and graphics tools**: relative search, 65816 and (with capstone) ARM/THUMB/MIPS disassembly with xrefs (including PS2 ELFs and R5900 ops, named from the ELF's symbol table when it has one, plus every string its relocations reach and a check that no hook overwrites a branch target), an armips immediate-range lint, cheat-style RAM search, and a workflow for text drawn as graphics: render tiles and BG maps from VRAM dumps, find their source in the ROM, re-import edited PNGs at fixed palette indices; PSP GIM and PS2 TIM2 textures are decoded and re-encoded in place.
 - **Guardrails**: a git pre-commit hook that runs the repo's check and refuses ROM files (any agent), plus, for Claude Code, a Bash/PowerShell hook that blocks the shell edits that kept corrupting source files (`sed -i`, heredocs with escapes, `python -c` replace scripts, `Set-Content` on source, `tests | tail && git commit`), and a settings deny rule for tcrf.net, whose pages carried prompt injections aimed at agents. The plugin install ships the hook itself; with a copied skill, install it in the session root when one session drives several game repos (Claude Code loads settings hooks only from there).
 - **Translation templates**: translator and reviewer briefs for subagents, a glossary template, and the policy questions to settle with you once per project (honorifics, name order, romanization, credits).
-- **Platform notes** for SNES, GBA, NDS, PS1, PSP and PS2: mapping, pointers, compression, fonts, disc rebuilds, release formats.
+- **Platform notes** for SNES, GBA, NDS, PS1, PSP, PS2 and Dreamcast: mapping, pointers, compression, fonts, disc rebuilds, release formats.
 
 ## Install
 
 Any agent, with the [skills CLI](https://github.com/vercel-labs/skills):
 
 ```
-npx skills add minhnhattonthat/translate-retro-game
+npx skills add bigbanana23/translate-retro-game
 ```
 
 It asks which agents to install for; add `-g` to install globally instead of into the current project, or `-a <agent>` to pick one.
@@ -37,17 +38,16 @@ It asks which agents to install for; add `-g` to install globally instead of int
 Claude Code, as a plugin (recommended: ships the guard hook, and every push reaches you with auto-update on):
 
 ```
-/plugin marketplace add minhnhattonthat/translate-retro-game
+/plugin marketplace add bigbanana23/translate-retro-game
 /plugin install translate-retro-game@retro-translation
 ```
 
-For a game repo, commit this to its `.claude/settings.json` instead, so every clone gets the plugin and its updates
-([fan-translation-template](https://github.com/minhnhattonthat/fan-translation-template) has it):
+For a game repo, commit this to its `.claude/settings.json` instead, so every clone gets the plugin and its updates:
 
 ```json
 "extraKnownMarketplaces": {
   "retro-translation": {
-    "source": { "source": "github", "repo": "minhnhattonthat/translate-retro-game" },
+    "source": { "source": "github", "repo": "bigbanana23/translate-retro-game" },
     "autoUpdate": true
   }
 },
@@ -73,12 +73,6 @@ The skill loads on its own when you work on a ROM-hacking or game-translation re
 - The agent never publishes or uploads a release on its own.
 - Releases made with it should disclose AI assistance; the release checklist includes that.
 
-## Support
-
-If you enjoy this skill, you can support my work on Ko-fi:
-
-[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/minhnhattonthat)
-
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Based on the original translate-retro-game by minhnhattonthat.
